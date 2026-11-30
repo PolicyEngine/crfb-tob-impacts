@@ -65,7 +65,8 @@ jobs:
             tests/test_headline_summary.py \
             tests/test_paper_text.py \
             tests/test_behavioral_anchor_interpolation.py \
-            tests/test_reforms.py
+            tests/test_reforms.py \
+            tests/test_vercel_redirects.py
 
   dashboard:
     name: Dashboard Build
