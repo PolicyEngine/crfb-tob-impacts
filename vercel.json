@@ -2,5 +2,31 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "cd dashboard && bun install",
   "buildCommand": "./scripts/build_vercel_site.sh",
-  "outputDirectory": ".vercel-site"
+  "outputDirectory": ".vercel-site",
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-forwarded-host",
+          "value": "crfb-tob-impacts\\.vercel\\.app"
+        }
+      ],
+      "destination": "https://www.policyengine.org/us/taxation-of-benefits-reforms",
+      "permanent": true
+    },
+    {
+      "source": "/(.*)",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-forwarded-host",
+          "value": "crfb-tob-impacts\\.vercel\\.app"
+        }
+      ],
+      "destination": "https://www.policyengine.org/$1",
+      "permanent": true
+    }
+  ]
 }
