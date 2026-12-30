@@ -21,6 +21,7 @@ if str(REPO) not in sys.path:
 
 from src.tob_baseline import GENERATED_BASELINE_PATH, validate_tob_baseline_manifest
 from scripts.verify_dashboard_data import verify_dashboard_data
+from scripts.dashboard_qa import CASES, PUBLIC_URL, validate_evidence
 
 RESULTS = REPO / "results"
 PACKAGE_ROOT = RESULTS / "release_packages"
@@ -126,6 +127,9 @@ REQUIRED_FILES: tuple[tuple[str, Path], ...] = (
     ("root_compat", REPO / "results.csv"),
     ("docs", REPO / "docs" / "current" / "README.md"),
     ("docs", REPO / "docs" / "current" / "deliverables.md"),
+    ("docs", REPO / "docs" / "current" / "dashboard-qa.md"),
+    ("scripts", REPO / "scripts" / "dashboard_qa.py"),
+    ("scripts", REPO / "scripts" / "verify_dashboard_data.py"),
     ("docs", REPO / "docs" / "current" / "methodology.md"),
     ("docs", REPO / "docs" / "current" / "pipeline.md"),
     ("docs", REPO / "docs" / "current" / "REFORM_MODELING_BIBLE.md"),
@@ -196,6 +200,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--package-root", type=Path, default=PACKAGE_ROOT)
     parser.add_argument("--package-name", default=None)
     parser.add_argument("--no-archive", action="store_true")
+    parser.add_argument("--qa-dir", type=Path)
     return parser.parse_args()
 
 
@@ -221,9 +226,14 @@ def git_value(*args: str) -> str | None:
 
 
 def copy_file(
-    source: Path, package_dir: Path, records: list[dict[str, object]], category: str
+    source: Path,
+    package_dir: Path,
+    records: list[dict[str, object]],
+    category: str,
+    relative: Path | None = None,
 ) -> None:
-    relative = source.relative_to(REPO)
+    if relative is None:
+        relative = source.relative_to(REPO)
     if any(record["path"] == str(relative) for record in records):
         return
     target = package_dir / relative
@@ -332,9 +342,18 @@ def build_release_package(
     package_root: Path = PACKAGE_ROOT,
     package_name: str | None = None,
     archive: bool = True,
+    qa_dir: Path | None = None,
 ) -> ReleasePackage:
     output = REPO / "dashboard/out"
     hashes = verify_dashboard_data(REPO, output / "data" if output.exists() else None)
+    public = REPO / "dashboard/public/data"
+    if archive and qa_dir is None:
+        raise ValueError("Dashboard QA evidence required for archives (--qa-dir)")
+    qa = (
+        validate_evidence(qa_dir, public)
+        if qa_dir is not None
+        else {"status": "unverified", "public_url": PUBLIC_URL}
+    )
     generated_at = datetime.now(UTC)
     if package_name is None:
         package_name = f"crfb_tob_release_{generated_at.strftime('%Y%m%d_%H%M%S')}"
@@ -344,6 +363,13 @@ def build_release_package(
     package_dir.mkdir(parents=True, exist_ok=True)
 
     records: list[dict[str, object]] = []
+    copy_tree(public, package_dir, records, "dashboard_data")
+    if qa_dir is not None:
+        names = ["qa.json"] + [
+            f"{side}-{case}.png" for side in ("local", "live") for case in CASES
+        ]
+        for name in names:
+            copy_file(qa_dir / name, package_dir, records, "qa", Path("qa") / name)
     tob_manifest = validate_tob_baseline_manifest(
         POST_OBBBA_TOB_BASELINE,
         POST_OBBBA_TOB_BASELINE_MANIFEST,
@@ -392,6 +418,7 @@ def build_release_package(
     status = git_value("status", "--short")
     manifest = {
         "dashboard_hashes": hashes,
+        "dashboard_qa": qa,
         "package_name": package_name,
         "generated_at": generated_at.isoformat(),
         "repo": {
@@ -443,6 +470,7 @@ def main() -> int:
         package_root=args.package_root,
         package_name=args.package_name,
         archive=not args.no_archive,
+        qa_dir=args.qa_dir,
     )
     print(f"Release package: {package.package_dir}")
     print(f"Release manifest: {package.manifest_path}")

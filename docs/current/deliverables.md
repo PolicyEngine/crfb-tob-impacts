@@ -91,7 +91,7 @@ Use this simple rule:
 - spreadsheet comparison artifacts are the only place where legacy values are
   carried forward
 - the live audit note reflects the final release state:
-  [analysis/long_run_rescoring_findings.md](../../analysis/long_run_rescoring_findings.md)
+  [Dashboard release QA](dashboard-qa.md)
 - independent review should start from
   [REFORM_MODELING_BIBLE.md](REFORM_MODELING_BIBLE.md),
   [v2-baseline-method.md](v2-baseline-method.md), and

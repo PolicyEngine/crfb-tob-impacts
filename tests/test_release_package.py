@@ -262,3 +262,68 @@ def test_package_rejects_single_hi_net_impact_change(tmp_path, deployed):
     assert result.returncode != 0
     assert "Dashboard data mismatch" in result.stderr
     assert not (repo / "results/release_packages").exists()
+
+
+def test_dashboard_audit_link():
+    import re
+
+    checklist = REPO_ROOT / "docs/current/deliverables.md"
+    link = re.search(r"live audit[^\n]*\n.*?\]\((.*?)\)", checklist.read_text())
+    assert link and (checklist.parent / link[1]).is_file()
+
+
+def test_archive_requires_dashboard_evidence(tmp_path):
+    module = load_package_module()
+    with pytest.raises(ValueError, match="QA evidence"):
+        module.build_release_package(package_root=tmp_path)
+
+
+def test_archive_requires_paired_images_and_explained_differences(tmp_path):
+    import base64
+    import zipfile
+
+    from scripts.dashboard_qa import CASES, PUBLIC_URL, digest, panel_hashes
+
+    module = load_package_module()
+    local = panel_hashes(REPO_ROOT / "dashboard/public/data")
+    image = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+        "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    report = {
+        "public_url": PUBLIC_URL,
+        "deployment_sha256": "a" * 64,
+        "local": local,
+        "live": {**local, "behavioral_rows": "b" * 64},
+        "exports": {},
+        "screenshots": {},
+        "discrepancies": {},
+    }
+    for side in ("local", "live"):
+        report["exports"][side] = dict.fromkeys(CASES, "c" * 64)
+        for case in CASES:
+            name = f"{side}-{case}.png"
+            report["screenshots"][name] = digest(image)
+            if name != "live-option1-solvent.png":
+                (tmp_path / name).write_bytes(image)
+
+    def build():
+        (tmp_path / "qa.json").write_text(json.dumps(report))
+        return module.build_release_package(package_root=tmp_path, qa_dir=tmp_path)
+
+    with pytest.raises(FileNotFoundError, match="live-option1-solvent"):
+        build()
+    (tmp_path / "live-option1-solvent.png").write_bytes(image)
+    with pytest.raises(ValueError, match="Unexplained QA differences"):
+        build()
+    report["discrepancies"]["behavioral_rows"] = "Earlier supplemental snapshot"
+    package = build()
+    manifest = json.loads(package.manifest_path.read_text())
+    assert manifest["dashboard_qa"] == report
+    with zipfile.ZipFile(package.archive_path) as archive:
+        assert any(
+            path.endswith("qa/live-option1-solvent.png") for path in archive.namelist()
+        )
+    report["local"]["results.csv"] = "d" * 64
+    with pytest.raises(ValueError, match="Stale local"):
+        build()
