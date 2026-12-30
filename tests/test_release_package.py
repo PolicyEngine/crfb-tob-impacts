@@ -221,3 +221,44 @@ def test_contract_manifest_paths_rejects_non_package_paths(tmp_path, bad_path):
 
     with pytest.raises(ValueError, match="Contract manifest path"):
         module.contract_manifest_paths(contract_path)
+
+
+@pytest.mark.parametrize("deployed", [False, True])
+def test_package_rejects_single_hi_net_impact_change(tmp_path, deployed):
+    import shutil
+    import subprocess
+
+    repo = shutil.copytree(
+        REPO_ROOT,
+        tmp_path / "repo",
+        ignore=shutil.ignore_patterns(
+            ".git",
+            ".venv",
+            "node_modules",
+            ".next",
+            "out",
+            ".vercel-site",
+            "release_packages",
+        ),
+    )
+    target = repo / "results.csv"
+    if deployed:
+        output = repo / "dashboard/out/data"
+        shutil.copytree(repo / "dashboard/public/data", output)
+        target = output / "results.csv"
+    lines = target.read_bytes().splitlines(keepends=True)
+    index = lines[0].split(b",").index(b"hi_net_impact")
+    fields = lines[1].split(b",")
+    fields[index] = f"{float(fields[index]) + 1:.10f}".encode()
+    lines[1] = b",".join(fields)
+    target.write_bytes(b"".join(lines))
+
+    result = subprocess.run(
+        [sys.executable, "scripts/build_release_package.py", "--no-archive"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "Dashboard data mismatch" in result.stderr
+    assert not (repo / "results/release_packages").exists()

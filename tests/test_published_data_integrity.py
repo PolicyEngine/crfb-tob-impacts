@@ -123,3 +123,7 @@ def test_export_data_vintage_matches_contract():
     assert f'export const DATA_VINTAGE = "{contract_date}";' in ts, (
         f"DATA_VINTAGE out of date; contract generated {contract_date}"
     )
+
+
+def test_results_copies_are_identical():
+    assert (REPO / "results.csv").read_bytes() == RESULTS.read_bytes()

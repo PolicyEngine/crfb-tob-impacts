@@ -52,5 +52,7 @@ NEXT_PUBLIC_BASE_PATH="$dashboard_base_path" bun run build
 popd >/dev/null
 
 cp -R "$repo_root/dashboard/out/." "$dashboard_target/"
+python3 "$repo_root/scripts/verify_dashboard_data.py" "$dashboard_target/data" \
+  | tee "$dashboard_target/dashboard-hashes.json"
 
 echo "Combined site output written to $site_dir"

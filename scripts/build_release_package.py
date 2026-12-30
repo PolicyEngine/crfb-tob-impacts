@@ -20,6 +20,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from src.tob_baseline import GENERATED_BASELINE_PATH, validate_tob_baseline_manifest
+from scripts.verify_dashboard_data import verify_dashboard_data
 
 RESULTS = REPO / "results"
 PACKAGE_ROOT = RESULTS / "release_packages"
@@ -332,6 +333,8 @@ def build_release_package(
     package_name: str | None = None,
     archive: bool = True,
 ) -> ReleasePackage:
+    output = REPO / "dashboard/out"
+    hashes = verify_dashboard_data(REPO, output / "data" if output.exists() else None)
     generated_at = datetime.now(UTC)
     if package_name is None:
         package_name = f"crfb_tob_release_{generated_at.strftime('%Y%m%d_%H%M%S')}"
@@ -388,6 +391,7 @@ def build_release_package(
 
     status = git_value("status", "--short")
     manifest = {
+        "dashboard_hashes": hashes,
         "package_name": package_name,
         "generated_at": generated_at.isoformat(),
         "repo": {
