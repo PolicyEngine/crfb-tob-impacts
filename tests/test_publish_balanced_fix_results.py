@@ -180,6 +180,13 @@ def anchor_files(tmp_path, mutate):
         hi = hi_expenditures_for_year(year)["hi_expenditures"]
         path = tmp_path / f"{year}.csv"
         rows = [_anchor(r, year, 100, 60, 40) for r in BALANCED_FIX_REFORMS]
+        for row in rows:
+            row.update(
+                run_prefix=DEFAULT_RUN_PREFIX,
+                baseline_tax_assumption_name="trustees-2025-core-thresholds-v1",
+                baseline_social_security=1e12,
+                reform_social_security=1e12,
+            )
         metadata = {
             "schema": "crfb_balanced_fix_year_result/v1",
             "baseline_record": record,
@@ -189,6 +196,8 @@ def anchor_files(tmp_path, mutate):
             "run_prefix": DEFAULT_RUN_PREFIX,
             "rows_csv": f"/results/{DEFAULT_RUN_PREFIX}/balanced_fix_results/{year}.csv",
             "balanced_fix_state": {
+                "tax_assumption_name": "trustees-2025-core-thresholds-v1",
+                "tax_assumption_active": True,
                 "dataset_path": record["dataset_path"],
                 "hi_expenditures": hi,
                 "gap_after_final": {

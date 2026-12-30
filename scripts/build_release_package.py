@@ -157,6 +157,7 @@ REQUIRED_FILES: tuple[tuple[str, Path], ...] = (
     ("scripts", REPO / "scripts" / "build_distributional_data.py"),
     ("scripts", REPO / "scripts" / "build_results_contract.py"),
     ("scripts", REPO / "scripts" / "build_tob_explainer_data.py"),
+    ("scripts", REPO / "scripts" / "publication_checks.py"),
     ("scripts", REPO / "scripts" / "publish_balanced_fix_results.py"),
     ("scripts", REPO / "scripts" / "publish_dashboard_results.py"),
     ("scripts", REPO / "scripts" / "publish_behavioral_endpoint_dashboard_results.py"),

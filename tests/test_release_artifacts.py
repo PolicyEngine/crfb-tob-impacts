@@ -986,3 +986,131 @@ def test_hi_payroll_denominator_follows_tr2026_ratio_path():
         merged["hi_taxable_payroll_x"]
         > merged["taxable_payroll_in_billion_nominal_usd_tr2026"]
     ).all()
+
+
+@pytest.mark.parametrize("fault", ["adhoc", "benefits", "sidecar", "baseline"])
+def test_invalid_solvent_inputs_preserve_outputs(tmp_path, monkeypatch, fault):
+    from scripts import publish_balanced_fix_results as publisher
+    from tests.test_publish_balanced_fix_results import anchor_files
+
+    def corrupt(metadata, rows):
+        row = rows[-1]
+        if fault == "adhoc":
+            row["run_prefix"] = "special-case-adhoc"
+        if fault in ("adhoc", "benefits"):
+            row["reform_social_security"] = row["baseline_social_security"] + 1000001
+        if fault == "baseline":
+            row["baseline_revenue"] += 1
+
+    paths = anchor_files(tmp_path, corrupt)
+    if fault == "sidecar":
+        paths[-1].with_suffix(".metadata.json").unlink()
+    outputs = [tmp_path / name for name in ("root.csv", "public.csv", "meta.json")]
+    for path in outputs:
+        path.write_text("original")
+    args = [
+        "publish",
+        "--output",
+        str(outputs[0]),
+        "--output",
+        str(outputs[1]),
+        "--metadata-output",
+        str(outputs[2]),
+    ]
+    for path in paths:
+        args.extend(["--anchor-csv", str(path)])
+    monkeypatch.setattr("sys.argv", args)
+    with pytest.raises(ValueError, match="ss_solvent.*2100"):
+        publisher.main()
+    assert all(path.read_text() == "original" for path in outputs)
+
+
+def test_missing_roth_anchors():
+    from scripts.publish_full_h5_static_dashboard_results import (
+        DEFAULT_FULL_H5_AGGREGATE,
+        _validate_exact_panel,
+    )
+
+    raw = pd.read_csv(DEFAULT_FULL_H5_AGGREGATE)
+    with pytest.raises(ValueError, match="option5:2062.*option12:2062"):
+        _validate_exact_panel(raw[raw.year != 2062], True)
+
+
+def test_standard_baselines_and_public_copies(tmp_path, monkeypatch):
+    from scripts import publish_dashboard_results as publisher
+    from scripts.publish_full_h5_static_dashboard_results import (
+        BASELINE_COLUMNS,
+        DOLLAR_COLUMNS,
+    )
+
+    # Exercise all current exact cells, including those outside static_cells.csv.
+    static = pd.read_csv(DASHBOARD_RESULTS).query(
+        "full_h5_result_type == 'exact_full_h5'"
+    )
+    static[list(DOLLAR_COLUMNS)] *= 1e9
+    source = tmp_path / "static.csv"
+    static.to_csv(source, index=False)
+    behavioral = pd.read_csv(publisher.BEHAVIORAL_SOURCE)
+    endpoint = tmp_path / "behavioral.csv"
+    behavioral.to_csv(endpoint, index=False)
+    outputs = [tmp_path / name for name in ("root.csv", "public.csv", "meta.json")]
+    args = [
+        "publish",
+        "--static-source",
+        str(source),
+        "--behavioral-source",
+        str(endpoint),
+        "--root-out",
+        str(outputs[0]),
+        "--dashboard-out",
+        str(outputs[1]),
+        "--out-metadata",
+        str(outputs[2]),
+    ]
+    monkeypatch.setattr("sys.argv", args)
+    assert publisher.main() == 0
+    original = [path.read_bytes() for path in outputs]
+    assert original[0] == original[1]
+    panel = pd.read_csv(outputs[0], dtype=str)
+    shared = panel.set_index(["reform_name", "year"])
+    baseline = shared[shared.scoring_type == "static"]
+    other = shared[shared.scoring_type == "behavioral"]
+    for field in BASELINE_COLUMNS:
+        assert other[field].equals(baseline.loc[other.index, field])
+
+    mask = (behavioral.year == 2100) & (behavioral.reform_name == "option12")
+    behavioral.loc[mask, ["baseline_revenue", "reform_revenue"]] += 1e6
+    behavioral.to_csv(endpoint, index=False)
+    with pytest.raises(ValueError, match="behavioral option12 2100 baseline_revenue"):
+        publisher.main()
+    assert original == [path.read_bytes() for path in outputs]
+
+
+def test_solvent_benefit_limit_is_inclusive(tmp_path, monkeypatch):
+    from scripts import publish_balanced_fix_results as publisher
+    from tests.test_publish_balanced_fix_results import anchor_files
+
+    def at_limit(metadata, rows):
+        rows[-1]["reform_social_security"] += 1_000_000
+
+    anchor_files(tmp_path, at_limit)
+    output = tmp_path / "public.csv"
+    metadata = tmp_path / "meta.json"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "publish",
+            "--anchor-glob",
+            str(tmp_path / "*.csv"),
+            "--output",
+            str(output),
+            "--metadata-output",
+            str(metadata),
+        ],
+    )
+    assert publisher.main() == 0
+    panel = pd.read_csv(output)
+    assert len(panel) == 264
+    assert "reform_social_security" not in panel
+    evidence = json.loads(metadata.read_text())["anchor_verification"]["2100"]
+    assert evidence["benefit_differences_dollars"]["option12"] == 1_000_000

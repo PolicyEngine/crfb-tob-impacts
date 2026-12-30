@@ -9,13 +9,16 @@ import tempfile
 
 import pandas as pd
 
+from scripts.publication_checks import validate_cells
 from scripts.publish_behavioral_endpoint_dashboard_results import (
     DEFAULT_BEHAVIORAL_ENDPOINT_AGGREGATE,
     build_behavioral_display,
 )
 from scripts.publish_full_h5_static_dashboard_results import (
+    BASELINE_COLUMNS,
     DEFAULT_FULL_H5_AGGREGATE,
     DEFAULT_TOB_BASELINE,
+    STANDARD_REFORMS,
     publish_full_h5_static_results,
 )
 
@@ -49,6 +52,32 @@ def load_source(path: Path, scoring_type: str) -> pd.DataFrame:
     return frame
 
 
+def _validate_behavioral_inputs(source: Path, static_display: Path) -> None:
+    cells = pd.read_csv(source)
+    validate_cells(cells, "behavioral", raw_dollars=True)
+    expected = {
+        (reform, year) for reform in STANDARD_REFORMS for year in (2026, 2100)
+    } | {("option5", 2062), ("option12", 2062), ("option6", 2033)}
+    actual = set(zip(cells.reform_name, cells.year, strict=True))
+    if expected != actual:
+        raise ValueError(
+            f"behavioral anchor inventory missing={sorted(expected - actual)} "
+            f"unexpected={sorted(actual - expected)}"
+        )
+    static = pd.read_csv(static_display).set_index(["reform_name", "year"])
+    for row in cells.to_dict("records"):
+        key = row["reform_name"], row["year"]
+        for field in BASELINE_COLUMNS:
+            # Use the release suite's raw-to-display tolerance (billions).
+            # The shared display baselines themselves must be identical.
+            value = row[field] / 1e9
+            reference = static.at[key, field]
+            if abs(value - reference) >= 1e-6:
+                raise ValueError(
+                    f"behavioral {key[0]} {key[1]} {field}={value} static={reference}"
+                )
+
+
 def build_results(
     static_source: Path, behavioral_source: Path, tob_baseline: Path
 ) -> pd.DataFrame:
@@ -70,6 +99,7 @@ def build_results(
             metadata_output_path=static_metadata,
             require_complete=True,
         )
+        _validate_behavioral_inputs(behavioral_source, static_display)
         build_behavioral_display(
             endpoint_aggregate_path=behavioral_source,
             static_display_path=static_display,
@@ -82,6 +112,13 @@ def build_results(
             load_source(static_display, "static"),
             load_source(behavioral_display, "behavioral"),
         ]
+    static, behavioral = sources
+    for frame, scenario in ((static, "static"), (behavioral, "behavioral")):
+        validate_cells(frame, scenario)
+    keys = ["reform_name", "year"]
+    shared = static.set_index(keys).loc[pd.MultiIndex.from_frame(behavioral[keys])]
+    for field in BASELINE_COLUMNS:
+        behavioral[field] = shared[field].to_numpy()
     columns = list(
         dict.fromkeys(column for source in sources for column in source.columns)
     )

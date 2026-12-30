@@ -666,6 +666,13 @@ def compute_balanced_fix_year_remote(payload: dict[str, Any]) -> dict[str, Any]:
                 reform_aggregate=reform_aggregate,
             )
         )
+        # Keep aggregate benefit evidence in dollars in the checksummed
+        # year CSV. The publisher removes it after checking the stack.
+        rows[-1].update(
+            run_prefix=run_prefix,
+            baseline_social_security=baseline.social_security,
+            reform_social_security=reform_aggregate.social_security,
+        )
         print(f"[balanced-fix] {year}: saving {reform_id} H5", flush=True)
         h5_artifacts[str(reform_id)] = _save_scenario_h5(
             sim=reform_sim,

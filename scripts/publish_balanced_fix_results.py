@@ -19,6 +19,7 @@ from typing import Any
 
 import pandas as pd
 
+from scripts.publication_checks import check_run, number, validate_cells
 from src.balanced_fix import (
     BALANCED_FIX_ANCHOR_YEARS,
     BALANCED_FIX_PUBLISH_ANCHOR_YEARS,
@@ -162,7 +163,12 @@ def _anchor_metadata(path: Path, frame: pd.DataFrame, run_prefix: str) -> dict:
     sidecar = path.with_suffix(".metadata.json")
     if not sidecar.is_file():
         raise ValueError(f"{context} metadata missing: {sidecar}")
-    metadata = json.loads(sidecar.read_text())
+    try:
+        metadata = json.loads(sidecar.read_text())
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{context} metadata={sidecar}: {error}") from error
+    if not isinstance(metadata, dict):
+        raise ValueError(f"{context} metadata={metadata!r}")
     expected = {
         "schema": "crfb_balanced_fix_year_result/v1",
         "year": year,
@@ -176,9 +182,13 @@ def _anchor_metadata(path: Path, frame: pd.DataFrame, run_prefix: str) -> dict:
     if not frame["year"].eq(year).all():
         raise ValueError(f"{context} CSV year={frame['year'].unique()}")
     state = metadata.get("balanced_fix_state") or {}
+    if not isinstance(state, dict):
+        raise ValueError(f"{context} balanced_fix_state={state!r}")
     if state.get("year") != year:
         raise ValueError(f"{context} balanced_fix_state.year={state.get('year')}")
     rates = state.get("final_rates") or {}
+    if not isinstance(rates, dict):
+        raise ValueError(f"{context} final_rates={rates!r}")
     for field in PAYROLL_RATE_PARAMETER_PATHS:
         rate = rates.get(field)
         if type(rate) not in (int, float) or not math.isfinite(rate) or rate < 0:
@@ -232,6 +242,55 @@ def _verify_state(metadata: dict, expected: dict) -> dict:
     }
 
 
+def _verify_stack(frame: pd.DataFrame, metadata: dict) -> dict:
+    year = metadata["year"]
+    state = metadata["balanced_fix_state"]
+    validate_cells(frame, "ss_solvent")
+    differences = {}
+    for row in frame.to_dict("records"):
+        reform = row["reform_name"]
+        context = f"ss_solvent {reform} {year}"
+        if reform not in BALANCED_FIX_REFORMS:
+            raise ValueError(f"{context} unexpected reform_name={reform}")
+        check_run(row.get("run_prefix"), context)
+        if "run_id" in row:
+            check_run(row["run_id"], context)
+        for field in PAYROLL_RATE_PARAMETER_PATHS:
+            column = f"final_{field}"
+            if column in row and row[column] != state["final_rates"][field]:
+                raise ValueError(f"{context} {column}={row[column]!r}")
+        for field, expected in (
+            ("run_prefix", metadata["run_prefix"]),
+            ("solvent_baseline", "ss_solvent"),
+            ("scoring_type", "static"),
+            ("baseline_tax_assumption_name", "trustees-2025-core-thresholds-v1"),
+            ("baseline_tax_assumption_active", True),
+        ):
+            if row.get(field) != expected:
+                raise ValueError(f"{context} {field}={row.get(field)!r}")
+        for field in ("name", "active"):
+            key = f"tax_assumption_{field}"
+            if state.get(key) != row[f"baseline_{key}"]:
+                raise ValueError(f"{context} {key}={state.get(key)!r}")
+        for field in VALUE_COLUMNS:
+            number(row, field, context)
+            if field.startswith("baseline_") and row[field] != frame[field].iloc[0]:
+                raise ValueError(f"{context} {field}={row[field]}")
+        split = sum(row[f] for f in VALUE_COLUMNS if f.startswith("solvent_"))
+        if abs(split - row["revenue_impact"]) > 1e-8:
+            raise ValueError(f"{context} solvent split={split}")
+        base = number(row, "baseline_social_security", context)
+        changed = number(row, "reform_social_security", context)
+        if not math.isclose(
+            base, state["gap_after_final"]["ss_benefits"], rel_tol=1e-14
+        ):
+            raise ValueError(f"{context} baseline_social_security={base}")
+        differences[reform] = changed - base
+        if abs(changed - base) > 1_000_000:
+            raise ValueError(f"{context} social_security difference={changed - base}")
+    return differences
+
+
 def load_anchor_rows(
     anchor_paths: list[Path], run_prefix: str = DEFAULT_RUN_PREFIX
 ) -> pd.DataFrame:
@@ -251,8 +310,12 @@ def load_anchor_rows(
             raise ValueError(f"ss_solvent duplicate or unexpected anchor year={year}")
         verification[str(year)] = {
             **_verify_state(metadata, records[year]),
+            "benefit_differences_dollars": _verify_stack(frame, metadata),
             "metadata_sha256": file_sha256(path.with_suffix(".metadata.json")),
         }
+        frame = frame.drop(
+            columns=["baseline_social_security", "reform_social_security", "run_prefix"]
+        )
         frame["anchor_source_path"] = str(
             path.relative_to(REPO) if path.is_relative_to(REPO) else path
         )
@@ -262,8 +325,6 @@ def load_anchor_rows(
     anchors = pd.concat(frames, ignore_index=True)
     anchors["year"] = anchors["year"].astype(int)
     anchors["reform_name"] = anchors["reform_name"].astype(str)
-    anchors = anchors[anchors["year"].isin(BALANCED_FIX_PUBLISH_ANCHOR_YEARS)].copy()
-    anchors = anchors.drop_duplicates(["reform_name", "year"], keep="last")
 
     required = {
         (reform, year)
@@ -273,7 +334,7 @@ def load_anchor_rows(
     present = set(zip(anchors["reform_name"], anchors["year"], strict=False))
     missing = sorted(required - present)
     if missing:
-        raise RuntimeError(f"Missing balanced-fix anchor rows: {missing}")
+        raise ValueError(f"ss_solvent missing anchor rows: {missing}")
     anchors.attrs["anchor_verification"] = verification
     return anchors
 
@@ -455,6 +516,17 @@ def main() -> int:
     anchors = load_anchor_rows(anchor_paths, args.run_prefix)
     current_law = current_law_default_rows(pd.read_csv(args.results))
     result = build_balanced_fix_results(anchors, current_law)
+    validate_cells(result, "ss_solvent")
+    expected = {
+        (reform, year)
+        for reform in BALANCED_FIX_REFORMS
+        for year in range(
+            min(BALANCED_FIX_ANCHOR_YEARS), max(BALANCED_FIX_ANCHOR_YEARS) + 1
+        )
+    }
+    missing = expected - set(zip(result.reform_name, result.year, strict=True))
+    if missing:
+        raise ValueError(f"ss_solvent missing display rows={sorted(missing)}")
     metadata = metadata_for(
         result, anchor_paths, args.run_prefix, args.results.resolve()
     )

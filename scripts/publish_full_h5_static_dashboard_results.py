@@ -8,6 +8,8 @@ from typing import Any
 
 import pandas as pd
 
+from scripts.publication_checks import validate_cells
+
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_FULL_H5_AGGREGATE = (
     REPO / "results" / "modal_runs_production" / "static_cells.csv"
@@ -23,6 +25,7 @@ STANDARD_REFORMS = tuple(f"option{i}" for i in range(1, 13)) + (
     "reverse_roth",
     "tax93",
 )
+STATIC_REFORMS = (*STANDARD_REFORMS, "magi100", "tax_panel_2005")
 ANNUAL_YEARS = tuple(range(2026, 2101))
 BASE_REQUIRED_EXACT_YEARS = (2026, 2030) + tuple(range(2035, 2101, 5))
 BUDGET_WINDOW_COMMON_INFILL_YEARS = (2028, 2029)
@@ -37,9 +40,10 @@ REQUIRED_EXACT_YEARS_BY_REFORM = {
         sorted(
             set(COMMON_REQUIRED_EXACT_YEARS)
             | set(BUDGET_WINDOW_REFORM_INFILL_YEARS.get(reform, ()))
+            | ({2062} if reform in ("option5", "option12") else set())
         )
     )
-    for reform in STANDARD_REFORMS
+    for reform in STATIC_REFORMS
 }
 REQUIRED_EXACT_YEARS = COMMON_REQUIRED_EXACT_YEARS
 EXPECTED_EXACT_CELL_COUNT = sum(
@@ -122,7 +126,7 @@ def _scale_dollars_to_billions(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def _validate_exact_panel(frame: pd.DataFrame, require_complete: bool) -> None:
-    standard = frame[frame["reform_name"].isin(STANDARD_REFORMS)].copy()
+    standard = frame[frame["reform_name"].isin(STATIC_REFORMS)].copy()
     standard["year"] = standard["year"].astype(int)
     duplicates = standard.duplicated(["reform_name", "year"], keep=False)
     if bool(duplicates.any()):
@@ -132,7 +136,7 @@ def _validate_exact_panel(frame: pd.DataFrame, require_complete: bool) -> None:
         )
 
     missing: list[tuple[str, int]] = []
-    for reform in STANDARD_REFORMS:
+    for reform in STATIC_REFORMS:
         years = set(standard.loc[standard["reform_name"] == reform, "year"].astype(int))
         for year in REQUIRED_EXACT_YEARS_BY_REFORM[reform]:
             if year not in years:
@@ -141,8 +145,13 @@ def _validate_exact_panel(frame: pd.DataFrame, require_complete: bool) -> None:
     if require_complete and missing:
         preview = ", ".join(f"{reform}:{year}" for reform, year in missing[:20])
         raise ValueError(
-            f"Missing {len(missing)} selected full-H5 cells; first missing: {preview}"
+            f"static missing {len(missing)} full-H5 cells; first missing: {preview}"
         )
+    if require_complete:
+        validate_cells(frame, "static", raw_dollars=True)
+        for row in frame.itertuples():
+            if row.year not in REQUIRED_EXACT_YEARS_BY_REFORM.get(row.reform_name, ()):
+                raise ValueError(f"static {row.reform_name} unexpected year={row.year}")
 
 
 def _interpolate_standard_reform(group: pd.DataFrame) -> pd.DataFrame:
@@ -175,7 +184,7 @@ def _interpolate_standard_reform(group: pd.DataFrame) -> pd.DataFrame:
 
 def _annual_display_from_exact(exact: pd.DataFrame) -> pd.DataFrame:
     rows = []
-    for reform in STANDARD_REFORMS:
+    for reform in STATIC_REFORMS:
         group = exact[exact["reform_name"] == reform].copy()
         if group.empty:
             continue
@@ -273,7 +282,7 @@ def publish_full_h5_static_results(
     exact.to_csv(exact_output_path, index=False, float_format="%.12g")
     combined.to_csv(display_output_path, index=False, float_format="%.12g")
 
-    exact_standard = exact[exact["reform_name"].isin(STANDARD_REFORMS)]
+    exact_standard = exact[exact["reform_name"].isin(STATIC_REFORMS)]
     metadata = {
         "schema": "crfb_full_h5_static_dashboard_publication/v1",
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -282,7 +291,7 @@ def publish_full_h5_static_results(
         "exact_output_path": str(exact_output_path),
         "display_output_path": str(display_output_path),
         "post_obbba_tob_baseline_applied": False,
-        "standard_reforms": list(STANDARD_REFORMS),
+        "standard_reforms": list(STATIC_REFORMS),
         "excluded_non_contract_rows": True,
         "exclusion_reason": (
             "Only current-contract full-H5 selected-panel rows are public. "
