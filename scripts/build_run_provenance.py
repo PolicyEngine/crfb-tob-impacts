@@ -149,7 +149,49 @@ def rounded(value: Any) -> Any:
     return value
 
 
-def run_summary(run_prefix: str, metadatas: list[Metadata]) -> dict[str, Any]:
+# These notes identify the scoring worktree, including local reform patches.
+# A baseline manifest's source_sha only identifies the dataset build.
+SCORING_WORKTREES = {
+    "certinfill_9f1260b_20260625": ("3de8abb6", "docs/current/budget-window-infill.md"),
+    "magi100_certrepro_20260706": ("3de8abb6", "docs/current/magi100-provenance.md"),
+    "tax_panel_2005_certrepro_20260717": (
+        "3de8abb6",
+        "docs/current/tax-panel-2005-provenance.md",
+    ),
+}
+
+
+def run_identity(
+    run_prefix: str, metadatas: list[Metadata], base_dataset: str | None
+) -> Metadata:
+    """Reconcile explicit scoring evidence with the published run records."""
+    commit, source = SCORING_WORKTREES.get(run_prefix, (None, None))
+    records = [
+        record
+        for item in metadatas
+        for record in (item, item.get("runtime_provenance", {}))
+    ]
+    commits = {item["scoring_commit"] for item in records if item.get("scoring_commit")}
+    bases = {item["base_dataset"] for item in records if item.get("base_dataset")}
+    if commit and not any(value.startswith(commit) for value in commits):
+        commits.add(commit)
+    base_source = "metadata" if bases else "unavailable"
+    if base_dataset:
+        bases.add(base_dataset)
+        base_source = "results_contract.json#lineage.base_dataset.name"
+    return {
+        "scoring_commit": one_value(
+            commits or {"unavailable"}, "scoring_commit", run_prefix
+        ),
+        "scoring_commit_source": source or ("metadata" if commits else "unavailable"),
+        "base_dataset": one_value(bases or {"unavailable"}, "base_dataset", run_prefix),
+        "base_dataset_source": base_source,
+    }
+
+
+def run_summary(
+    run_prefix: str, metadatas: list[Metadata], base_dataset: str | None = None
+) -> dict[str, Any]:
     """Summarize one run's metadata files, which must agree on its environment."""
     provenance = [metadata["runtime_provenance"] for metadata in metadatas]
     return {
@@ -195,7 +237,12 @@ def run_summary(run_prefix: str, metadatas: list[Metadata]) -> dict[str, Any]:
         "pip_freeze_recorded_rows": sum(
             bool(item["pip_freeze"].get("available")) for item in provenance
         ),
+        **run_identity(run_prefix, metadatas, base_dataset),
     }
+
+
+def contract_base(contract: Metadata) -> str | None:
+    return contract.get("lineage", {}).get("base_dataset", {}).get("name")
 
 
 def build(
@@ -229,7 +276,11 @@ def build(
             raise ValueError(f"{key}: baseline figures differ for the same H5 hash")
 
     runs = [
-        {"run_prefix": run, **from_results[run], **run_summary(run, metadatas)}
+        {
+            "run_prefix": run,
+            **from_results[run],
+            **run_summary(run, metadatas, contract_base(contract)),
+        }
         for run, metadatas in by_run.items()
     ]
     runs.sort(key=lambda run: (run["created"][0], run["run_prefix"]))
@@ -286,17 +337,41 @@ def metadata_loader(cache_dir: Path) -> Callable[[Any], Metadata]:
     return load
 
 
+def enrich_record(
+    results: pd.DataFrame, contract: Metadata, record: Metadata
+) -> Metadata:
+    """Add identities offline only when the saved summaries match the exact rows."""
+    remaining = results_summary(results)
+    for run in record["runs"]:
+        prefix = run["run_prefix"]
+        expected = remaining.pop(prefix, None)
+        if not expected or any(run[key] != value for key, value in expected.items()):
+            raise ValueError(f"{prefix}: saved summary differs from results")
+        identity = run_identity(prefix, [], contract_base(contract))
+        for key, value in identity.items():
+            if key in run and run[key] != value:
+                raise ValueError(f"{prefix}: cannot replace saved {key}")
+        run.update(identity)
+    if remaining or record["exact_rows"] != len(exact_rows(results)):
+        raise ValueError("Incomplete saved run record")
+    return record
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--metadata-dir", type=Path, required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--metadata-dir", type=Path)
+    inputs.add_argument("--from-record", type=Path, help=enrich_record.__doc__)
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
 
-    record = build(
-        pd.read_csv(RESULTS_CSV),
-        json.loads(RESULTS_CONTRACT.read_text(encoding="utf-8")),
-        metadata_loader(args.metadata_dir),
-    )
+    results = pd.read_csv(RESULTS_CSV)
+    contract = json.loads(RESULTS_CONTRACT.read_text(encoding="utf-8"))
+    if args.from_record:
+        saved = json.loads(args.from_record.read_text(encoding="utf-8"))
+        record = enrich_record(results, contract, saved)
+    else:
+        record = build(results, contract, metadata_loader(args.metadata_dir))
     args.output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     print(
         f"Wrote {args.output}: {record['exact_rows']} rows, {len(record['runs'])} runs"

@@ -53,7 +53,11 @@
       "tax_assumption": "trustees-2025-core-thresholds-v1",
       "baseline_manifest_checked_rows": 139,
       "expected_schema_checked_rows": 139,
-      "pip_freeze_recorded_rows": 139
+      "pip_freeze_recorded_rows": 139,
+      "scoring_commit": "unavailable",
+      "scoring_commit_source": "unavailable",
+      "base_dataset": "populace-us-2024-9f1260b-20260611",
+      "base_dataset_source": "results_contract.json#lineage.base_dataset.name"
     },
     {
       "run_prefix": "v2pop_tr2026_noclone_20260612",
@@ -102,7 +106,11 @@
       "tax_assumption": "trustees-2025-core-thresholds-v1",
       "baseline_manifest_checked_rows": 84,
       "expected_schema_checked_rows": 84,
-      "pip_freeze_recorded_rows": 84
+      "pip_freeze_recorded_rows": 84,
+      "scoring_commit": "unavailable",
+      "scoring_commit_source": "unavailable",
+      "base_dataset": "populace-us-2024-9f1260b-20260611",
+      "base_dataset_source": "results_contract.json#lineage.base_dataset.name"
     },
     {
       "run_prefix": "certinfill_9f1260b_20260625",
@@ -147,7 +155,11 @@
       "tax_assumption": "trustees-2025-core-thresholds-v1",
       "baseline_manifest_checked_rows": 27,
       "expected_schema_checked_rows": 0,
-      "pip_freeze_recorded_rows": 0
+      "pip_freeze_recorded_rows": 0,
+      "scoring_commit": "3de8abb6",
+      "scoring_commit_source": "docs/current/budget-window-infill.md",
+      "base_dataset": "populace-us-2024-9f1260b-20260611",
+      "base_dataset_source": "results_contract.json#lineage.base_dataset.name"
     },
     {
       "run_prefix": "magi100_certrepro_20260706",
@@ -189,7 +201,11 @@
       "tax_assumption": "trustees-2025-core-thresholds-v1",
       "baseline_manifest_checked_rows": 12,
       "expected_schema_checked_rows": 0,
-      "pip_freeze_recorded_rows": 0
+      "pip_freeze_recorded_rows": 0,
+      "scoring_commit": "3de8abb6",
+      "scoring_commit_source": "docs/current/magi100-provenance.md",
+      "base_dataset": "populace-us-2024-9f1260b-20260611",
+      "base_dataset_source": "results_contract.json#lineage.base_dataset.name"
     },
     {
       "run_prefix": "tax_panel_2005_certrepro_20260717",
@@ -231,7 +247,11 @@
       "tax_assumption": "trustees-2025-core-thresholds-v1",
       "baseline_manifest_checked_rows": 12,
       "expected_schema_checked_rows": 0,
-      "pip_freeze_recorded_rows": 0
+      "pip_freeze_recorded_rows": 0,
+      "scoring_commit": "3de8abb6",
+      "scoring_commit_source": "docs/current/tax-panel-2005-provenance.md",
+      "base_dataset": "populace-us-2024-9f1260b-20260611",
+      "base_dataset_source": "results_contract.json#lineage.base_dataset.name"
     },
     {
       "run_prefix": "lsrfix_behavioral_20260719",
@@ -277,7 +297,11 @@
       "tax_assumption": "trustees-2025-core-thresholds-v1",
       "baseline_manifest_checked_rows": 28,
       "expected_schema_checked_rows": 0,
-      "pip_freeze_recorded_rows": 0
+      "pip_freeze_recorded_rows": 0,
+      "scoring_commit": "unavailable",
+      "scoring_commit_source": "unavailable",
+      "base_dataset": "populace-us-2024-9f1260b-20260611",
+      "base_dataset_source": "results_contract.json#lineage.base_dataset.name"
     },
     {
       "run_prefix": "noclone_farfix_20260722",
@@ -314,7 +338,11 @@
       "tax_assumption": "trustees-2025-core-thresholds-v1",
       "baseline_manifest_checked_rows": 12,
       "expected_schema_checked_rows": 0,
-      "pip_freeze_recorded_rows": 0
+      "pip_freeze_recorded_rows": 0,
+      "scoring_commit": "unavailable",
+      "scoring_commit_source": "unavailable",
+      "base_dataset": "populace-us-2024-9f1260b-20260611",
+      "base_dataset_source": "results_contract.json#lineage.base_dataset.name"
     },
     {
       "run_prefix": "anchor2062_20260723",
@@ -346,7 +374,11 @@
       "tax_assumption": "trustees-2025-core-thresholds-v1",
       "baseline_manifest_checked_rows": 2,
       "expected_schema_checked_rows": 0,
-      "pip_freeze_recorded_rows": 0
+      "pip_freeze_recorded_rows": 0,
+      "scoring_commit": "unavailable",
+      "scoring_commit_source": "unavailable",
+      "base_dataset": "populace-us-2024-9f1260b-20260611",
+      "base_dataset_source": "results_contract.json#lineage.base_dataset.name"
     },
     {
       "run_prefix": "anchor_behavioral_20260723",
@@ -380,7 +412,11 @@
       "tax_assumption": "trustees-2025-core-thresholds-v1",
       "baseline_manifest_checked_rows": 3,
       "expected_schema_checked_rows": 0,
-      "pip_freeze_recorded_rows": 0
+      "pip_freeze_recorded_rows": 0,
+      "scoring_commit": "unavailable",
+      "scoring_commit_source": "unavailable",
+      "base_dataset": "populace-us-2024-9f1260b-20260611",
+      "base_dataset_source": "results_contract.json#lineage.base_dataset.name"
     },
     {
       "run_prefix": "option6_bracketfix_20260723",
@@ -414,7 +450,11 @@
       "tax_assumption": "trustees-2025-core-thresholds-v1",
       "baseline_manifest_checked_rows": 4,
       "expected_schema_checked_rows": 0,
-      "pip_freeze_recorded_rows": 0
+      "pip_freeze_recorded_rows": 0,
+      "scoring_commit": "unavailable",
+      "scoring_commit_source": "unavailable",
+      "base_dataset": "populace-us-2024-9f1260b-20260611",
+      "base_dataset_source": "results_contract.json#lineage.base_dataset.name"
     }
   ],
   "baselines": [

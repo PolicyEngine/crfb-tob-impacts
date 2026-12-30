@@ -1272,3 +1272,58 @@ def test_build_stops_on_a_metadata_disagreement() -> None:
 
 def test_committed_run_record_carries_no_local_paths() -> None:
     assert "/Users/" not in provenance.OUTPUT.read_text(encoding="utf-8")
+
+
+def test_run_identity_coverage() -> None:
+    record = run_record()
+    assert len(record["runs"]) == 10
+    assert record["exact_rows"] == 323
+    documented = {
+        "certinfill_9f1260b_20260625",
+        "magi100_certrepro_20260706",
+        "tax_panel_2005_certrepro_20260717",
+    }
+    for run in record["runs"]:
+        assert run["base_dataset"] == "populace-us-2024-9f1260b-20260611"
+        if run["run_prefix"] in documented:
+            assert run["scoring_commit"] == "3de8abb6"
+            assert (provenance.REPO / run["scoring_commit_source"]).is_file()
+        else:
+            assert run["scoring_commit"] == "unavailable"
+
+
+def test_run_identity_from_metadata() -> None:
+    results, contract, metadata = complete_fixture()
+    metadata["runtime_provenance"].update(
+        scoring_commit="abcdef12", base_dataset="demo"
+    )
+    run = provenance.build(results, contract, lambda row: metadata)["runs"][0]
+    assert run["scoring_commit"] == "abcdef12"
+    assert run["base_dataset"] == "demo"
+
+
+@pytest.mark.parametrize("field", ["scoring_commit", "base_dataset"])
+def test_run_identity_conflict(field: str) -> None:
+    _, _, first = complete_fixture()
+    _, _, second = complete_fixture()
+    first["runtime_provenance"][field] = "abcdef12"
+    second["runtime_provenance"][field] = "12345678"
+    with pytest.raises(ValueError, match=field):
+        provenance.run_summary("run", [first, second])
+
+
+def test_run_identity_offline_matches_build() -> None:
+    results, contract, metadata = complete_fixture()
+    contract["lineage"] = {"base_dataset": {"name": "demo"}}
+    metadata["baseline_dataset_validation"]["source_sha"] = "abcd1234"
+    record = provenance.build(results, contract, lambda row: metadata)
+    assert record["runs"][0]["scoring_commit"] == "unavailable"
+    assert record["runs"][0]["base_dataset"] == "demo"
+    saved = json.loads(json.dumps(record))
+    for field in ("scoring_commit", "base_dataset"):
+        del saved["runs"][0][field]
+        del saved["runs"][0][field + "_source"]
+    assert provenance.enrich_record(results, contract, saved) == record
+    results.loc[0, "output_h5_sha256"] = "changed"
+    with pytest.raises(ValueError, match="saved summary"):
+        provenance.enrich_record(results, contract, saved)
