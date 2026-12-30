@@ -125,6 +125,13 @@ export function HomeOverview({
           the Social Security (OASDI) and Medicare (HI) trust funds, year by
           year through 2100.
         </p>
+        <p>
+          With scheduled benefits, we estimate that repealing the tax on
+          benefits would reduce federal revenue by $10.9 trillion in present
+          value over 75 years before labor-supply responses. In our supplemental
+          estimates, labor-supply responses offset $14.4 billion of the revenue
+          loss in 2100 alone.
+        </p>
         <p className="text-base leading-7">
           Choose a reform from the sidebar to see its revenue impact, trust-fund
           split, and effect across the income distribution. Every reform is

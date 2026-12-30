@@ -1319,3 +1319,21 @@ def test_support_gate_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         assert f"runtime ESS floor of {runtime['min_effective_sample_size']:g}" in gates
         floor = current["contributor_effective_sample_size"][1]
         assert f"projection ESS floor of {floor:g} in every year" in gates
+
+
+def test_overview_repeal_findings(
+    static: pd.DataFrame, behavioral: pd.DataFrame
+) -> None:
+    overview = flat((DASHBOARD_COMPONENTS / "home-overview.tsx").read_text())
+    repeal = next(
+        row
+        for row in headline.build()
+        if row["reform"] == "option1"
+        and row["baseline_scenario"] == "scheduled_benefits"
+    )
+    pv = float(repeal["pv75_total_billions"])
+    offset = cell(behavioral, "option1", 2100) - cell(static, "option1", 2100)
+    assert pv < 0 and offset > 0
+    assert f"reduce federal revenue by ${-pv / 1000:.1f} trillion" in overview
+    assert "in present value over 75 years" in overview
+    assert f"offset ${offset:.1f} billion of the revenue loss in 2100" in overview
