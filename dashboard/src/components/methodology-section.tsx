@@ -218,6 +218,19 @@ export function MethodologySection() {
           <p className="mt-4">
             The 2026 Trustees Report incorporates the 2025 reconciliation act
             (OBBBA), including the senior deduction, in current law.
+            The current-law revenue projections for taxes on benefits use
+            the same Trustees sources across 2034–35 and 2099–2100. Neither
+            boundary introduces an adjustment from the Office of the Chief
+            Actuary. CBO contributes income growth in the ten-year window.
+          </p>
+          <p className="mt-4">
+            Calibration checkpoints identify each metric’s source, report
+            year and file separately from the scenario. When detailed
+            calibration records are unavailable, the table uses public aggregates.
+            Unresolved entries lack a documented source or differ from the
+            current aggregate. The interim population input scales the 2024
+            Trustees age profile to 2026 Trustees totals pending replacement
+            with single-year counts.
           </p>
         </AccordionItem>
 

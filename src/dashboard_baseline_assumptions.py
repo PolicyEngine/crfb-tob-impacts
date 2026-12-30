@@ -2,6 +2,7 @@ from __future__ import annotations
 # ruff: noqa: E402
 
 import argparse
+import hashlib
 import importlib.util
 import importlib.metadata as package_metadata
 import json
@@ -712,6 +713,72 @@ def _money_scale(constraint_name: str) -> float:
     return 1e9 if constraint_name in MONEY_CONSTRAINTS else 1.0
 
 
+TR2026_TARGETS = {
+    "ss_total": ("trustees_2026_economic", "SSA Trustees – OASDI cost"),
+    "payroll_total": ("trustees_2026_economic", "SSA Trustees – taxable payroll"),
+    "oasdi_tob": ("tr2026_current_law_tob", "SSA Trustees – OASDI TOB"),
+    "hi_tob": ("tr2026_current_law_tob", "CMS Medicare Trustees – HI TOB"),
+}
+
+
+def _target_lineage(
+    constraint: str,
+    scenario: dict[str, Any],
+    provenance: dict[str, Any],
+    *,
+    public: bool = False,
+) -> dict[str, str]:
+    role, name = TR2026_TARGETS.get(constraint, ("", ""))
+    files = scenario.get("files") or []
+    entry = next((f for f in files if role and f.get("role") == role), {})
+    source = str(provenance.get("source") or "").strip()
+    explicit = str(provenance.get("target_source_name") or "").strip() or source
+    notes = ""
+    vintage = ""
+    artifact = ""
+    digest = ""
+    if explicit:
+        name = explicit
+        vintage = str(provenance.get("target_source_year") or "")
+        artifact = provenance.get("target_source_artifact") or ""
+        digest = provenance.get("target_source_sha256") or ""
+        notes = provenance.get("target_source_notes") or ""
+    elif entry or public:
+        if public:
+            source = "dashboard_public_baseline_artifact"
+            artifact = str(OUTPUT_BASELINE_AGGREGATES.relative_to(REPO))
+            notes = "Published aggregate."
+            if scenario.get("name") != "crfb_tr2026_current_law_tob_75y":
+                name = "Public baseline aggregate"
+                role = ""
+        else:
+            source = entry.get("source") or name
+            artifact = entry.get("file") or ""
+            digest = entry.get("sha256") or ""
+        if role:
+            vintage = "2026"
+        if role == "tr2026_current_law_tob":
+            notes = (notes + " Reference: TR2026 native current law.").strip()
+        if public and role:
+            name = f"Public aggregate ({name} reference)"
+    else:
+        name = "Unresolved"
+        notes = "No metric source identified in the calibration metadata."
+    return {
+        "scenario_id": scenario.get("name") or "",
+        "scenario_sha256": scenario.get("sha256") or "",
+        "source": source or name,
+        "target_source_name": name,
+        "target_source_year": vintage,
+        "target_source_artifact": artifact,
+        "target_source_sha256": digest,
+        "target_source_notes": notes,
+        "target_source_status": "resolved"
+        if explicit or entry or public
+        else "unresolved",
+    }
+
+
 def _target_row(
     *,
     year: int,
@@ -720,20 +787,17 @@ def _target_row(
     achieved: float | None,
     error: float | None,
     pct_error: float | None,
-    source: str,
+    lineage: dict[str, str],
     classification: str,
     scoring_contract: str,
     dataset_path: str = "",
-    target_source_name: str = "",
-    target_source_sha256: str = "",
     tax_assumption_name: str = "",
 ) -> dict[str, Any]:
     scale = _money_scale(constraint_name)
     return {
         "year": year,
         "dataset_path": dataset_path,
-        "target_source_name": target_source_name,
-        "target_source_sha256": target_source_sha256,
+        **lineage,
         "tax_assumption_name": tax_assumption_name,
         "constraint_name": constraint_name,
         "constraint_label": CONSTRAINT_LABELS.get(
@@ -743,7 +807,6 @@ def _target_row(
         "constraint_group": CONSTRAINT_GROUPS.get(constraint_name, "Other"),
         "constraint_classification": classification,
         "scoring_contract": scoring_contract,
-        "source": source,
         "target": None if target is None else float(target) / scale,
         "achieved": None if achieved is None else float(achieved) / scale,
         "error": None if error is None else float(error) / scale,
@@ -767,13 +830,13 @@ def build_calibration_targets(
         year = int(metadata["year"])
         audit = metadata.get("calibration_audit", {})
         constraints = audit.get("constraints", {})
-        provenance = audit.get("constraint_provenance", {})
+        provenance = audit.get("constraint_provenance") or {}
         target_source = metadata.get("target_source", {}) or {}
         tax_assumption = metadata.get("tax_assumption", {}) or {}
         for constraint_name, values in constraints.items():
             if not isinstance(values, dict):
                 continue
-            constraint_provenance = provenance.get(constraint_name, {})
+            constraint_provenance = provenance.get(constraint_name) or {}
             row = _target_row(
                 year=year,
                 constraint_name=constraint_name,
@@ -781,12 +844,12 @@ def build_calibration_targets(
                 achieved=values.get("achieved"),
                 error=values.get("error"),
                 pct_error=values.get("pct_error"),
-                source=str(constraint_provenance.get("source", "")),
+                lineage=_target_lineage(
+                    constraint_name, target_source, constraint_provenance
+                ),
                 classification=str(constraint_provenance.get("classification", "")),
                 scoring_contract=str(constraint_provenance.get("scoring_contract", "")),
                 dataset_path=str(metadata.get("_metadata_path", "")),
-                target_source_name=str(target_source.get("name", "")),
-                target_source_sha256=str(target_source.get("sha256", "")),
                 tax_assumption_name=str(tax_assumption.get("name", "")),
             )
             rows.append(row)
@@ -806,14 +869,20 @@ def build_calibration_targets(
                     achieved=value * 1e9,
                     error=0.0,
                     pct_error=0.0,
-                    source="dashboard_public_baseline_artifact",
+                    lineage=_target_lineage(
+                        constraint_name,
+                        {
+                            "name": getattr(row, "scenario_id", ""),
+                            "sha256": getattr(row, "baseline_sha256", ""),
+                        },
+                        {},
+                        public=True,
+                    ),
                     classification="hard",
                     scoring_contract=(
                         "published aggregate target; detailed H5 calibration "
                         "metadata not available in this artifact"
                     ),
-                    target_source_name=str(getattr(row, "scenario_id", "")),
-                    target_source_sha256=str(getattr(row, "baseline_sha256", "")),
                     tax_assumption_name=str(getattr(row, "tax_assumption", "")),
                 )
             )
@@ -1135,6 +1204,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Build public dashboard baseline assumption and audit artifacts."
     )
     parser.add_argument(
+        "--refresh-calibration-lineage",
+        action="store_true",
+        help="Refresh target sources while retaining the published checkpoint values.",
+    )
+    parser.add_argument(
         "--metadata-root",
         type=Path,
         action="append",
@@ -1154,6 +1228,49 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     return parser.parse_args(argv)
+
+
+def _refresh_calibration_lineage(targets: pd.DataFrame) -> pd.DataFrame:
+    keys = ["year", "constraint_name"]
+    published = pd.read_csv(
+        OUTPUT_CALIBRATION_TARGETS, float_precision="round_trip"
+    ).set_index(keys, verify_integrity=True)
+    refreshed = targets.set_index(keys, verify_integrity=True)
+    if not published.index.equals(refreshed.index):
+        raise ValueError("Supply metadata for the same published target rows.")
+    # Historical public fallbacks can differ from the current release aggregates.
+    changed = published.target.map("{:.9f}".format) != refreshed.target.map(
+        "{:.9f}".format
+    )
+    if (changed & refreshed.dataset_path.ne("")).any():
+        raise ValueError("H5 targets differ from the published checkpoints.")
+    for column in ("target", "achieved", "error", "pct_error"):
+        refreshed[column] = published[column]
+    refreshed.loc[changed, "target_source_notes"] = (
+        "Historical checkpoint differs from the current aggregate. "
+        "Original source needs confirmation. Current comparison: "
+        + refreshed.loc[changed, "target_source_name"]
+        + ". "
+        + refreshed.loc[changed, "target_source_notes"]
+    )
+    refreshed.loc[changed, ["source", "target_source_name"]] = "Unresolved"
+    refreshed.loc[changed, "target_source_status"] = "unresolved"
+    refreshed.loc[changed, ["target_source_year", "target_source_artifact"]] = ""
+    return refreshed.reset_index()
+
+
+def _write_calibration_targets(calibration_targets: pd.DataFrame) -> None:
+    public = calibration_targets["target_source_artifact"] == str(
+        OUTPUT_BASELINE_AGGREGATES.relative_to(REPO)
+    )
+    calibration_targets.loc[public, "target_source_sha256"] = hashlib.sha256(
+        OUTPUT_BASELINE_AGGREGATES.read_bytes()
+    ).hexdigest()
+    calibration_targets.to_csv(
+        OUTPUT_CALIBRATION_TARGETS,
+        index=False,
+        float_format="%.9f",
+    )
 
 
 def write_outputs(
@@ -1201,11 +1318,7 @@ def write_outputs(
         float_format="%.9f",
     )
     growth.to_csv(OUTPUT_INDEXING_GROWTH, index=False, float_format="%.9f")
-    calibration_targets.to_csv(
-        OUTPUT_CALIBRATION_TARGETS,
-        index=False,
-        float_format="%.9f",
-    )
+    _write_calibration_targets(calibration_targets)
     calibration_diagnostics.to_csv(
         OUTPUT_CALIBRATION_DIAGNOSTICS,
         index=False,
@@ -1292,6 +1405,11 @@ def write_outputs(
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.refresh_calibration_lineage:
+        baseline = pd.read_csv(OUTPUT_BASELINE_AGGREGATES, float_precision="round_trip")
+        targets = build_calibration_targets(baseline, metadata_roots=args.metadata_root)
+        _write_calibration_targets(_refresh_calibration_lineage(targets))
+        return 0
     write_outputs(args.metadata_root, policyengine_us_path=args.policyengine_us_path)
     return 0
 

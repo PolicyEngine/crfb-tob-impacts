@@ -63,6 +63,11 @@ export interface IndexingGrowth {
 export interface BaselineCalibrationTarget {
   year: number;
   datasetPath: string;
+  scenarioId: string;
+  targetSourceYear: string;
+  targetSourceArtifact: string;
+  targetSourceNotes: string;
+  targetSourceStatus: string;
   targetSourceName: string;
   targetSourceSha256: string;
   taxAssumptionName: string;
@@ -317,6 +322,11 @@ function parseCalibrationTarget(
   return {
     year: asNumber(row.year),
     datasetPath: row.dataset_path ?? "",
+    scenarioId: row.scenario_id ?? "",
+    targetSourceYear: row.target_source_year ?? "",
+    targetSourceArtifact: row.target_source_artifact ?? "",
+    targetSourceNotes: row.target_source_notes ?? "",
+    targetSourceStatus: row.target_source_status ?? "unresolved",
     targetSourceName: row.target_source_name ?? "",
     targetSourceSha256: row.target_source_sha256 ?? "",
     taxAssumptionName: row.tax_assumption_name ?? "",

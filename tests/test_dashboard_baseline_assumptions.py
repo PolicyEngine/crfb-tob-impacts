@@ -251,6 +251,18 @@ def test_calibration_targets_prefer_h5_metadata_and_fill_public_fallbacks(tmp_pa
     assert indexed.loc["payroll_total", "target"] == 11_129.0
     assert indexed.loc["hi_tob", "target"] == 41.19
     assert targets["constraint_name"].value_counts()["oasdi_tob"] == 1
+    assert indexed.loc["ss_total", "target_source_name"] == "metadata"
+    assert indexed.loc["ss_total", "scenario_id"] == "trustees_2025_current_law"
+    assert indexed.loc["ss_total", "scenario_sha256"] == "abc123"
+
+    audit = json.loads(metadata_path.read_text())
+    audit.pop("target_source")
+    audit["calibration_audit"].pop("constraint_provenance")
+    metadata_path.write_text(json.dumps(audit))
+    missing = build_calibration_targets(baseline, metadata_roots=[tmp_path])
+    assert set(missing.loc[missing.dataset_path != "", "target_source_status"]) == {
+        "unresolved"
+    }
 
 
 # These stand-ins contain MOCK data only. They never import a country model or
@@ -480,3 +492,48 @@ def test_complete_membership_errors_do_not_fall_back(monkeypatch):
     )
     with pytest.raises(TypeError, match="MOCK complete membership failed"):
         assumptions.build_indexed_parameter_tables(module, data.parameters)
+
+
+def test_calibration_target_sources_across_display_boundaries():
+    targets = build_calibration_targets(
+        pd.read_csv(assumptions.OUTPUT_BASELINE_AGGREGATES),
+        metadata_roots=[Path("projected_datasets_v2pop")],
+    )
+    indexed = targets.set_index(["year", "constraint_name"])
+    benefits = indexed.loc[(2026, "ss_total"), :]
+    assert benefits.source
+    assert benefits.target_source_name == "SSA Trustees – OASDI cost"
+    assert benefits.target_source_year == "2026"
+    assert benefits.target_source_artifact == "data/social_security_aux_tr2026.csv"
+    assert len(benefits.target_source_sha256) == 64
+    for year in (2034, 2035, 2099, 2100):
+        for metric, agency in (("oasdi_tob", "SSA"), ("hi_tob", "CMS")):
+            row = indexed.loc[(year, metric), :]
+            assert agency in row.target_source_name
+            assert "native current law" in row.target_source_notes
+            assert row.target_source_year == "2026"
+            assert row.target_source_artifact
+    unresolved = targets.target_source_status == "unresolved"
+    assert unresolved.equals(targets.constraint_name.str.startswith("income_guard_"))
+    assert targets.loc[~unresolved, "source"].str.strip().ne("").all()
+
+    refreshed = assumptions._refresh_calibration_lineage(targets)
+    published = pd.read_csv(
+        assumptions.OUTPUT_CALIBRATION_TARGETS, keep_default_na=False
+    )
+    assert published.source.str.strip().ne("").all()
+    for column in (
+        "target_source_name",
+        "target_source_status",
+        "target_source_artifact",
+    ):
+        assert refreshed[column].equals(published[column])
+    historical = published.query("year == 2034 and constraint_name == 'hi_tob'").iloc[0]
+    assert historical.target_source_status == "unresolved"
+    assert not historical.target_source_sha256
+    resolved = published.target_source_status == "resolved"
+    assert (
+        published.loc[resolved, "target_source_sha256"]
+        .str.fullmatch("[a-f0-9]{64}")
+        .all()
+    )

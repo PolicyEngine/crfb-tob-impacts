@@ -858,7 +858,7 @@ export function BaselineAssumptionsSection() {
                   <th className="px-4 py-2 text-right font-medium">Expected</th>
                   <th className="px-4 py-2 text-right font-medium">Achieved</th>
                   <th className="px-4 py-2 text-right font-medium">Error</th>
-                  <th className="px-4 py-2 text-left font-medium">Contract</th>
+                  <th className="px-4 py-2 text-left font-medium">Source and contract</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--pe-color-border-light)]">
@@ -883,7 +883,23 @@ export function BaselineAssumptionsSection() {
                       {formatPercent(target.pctError, 4)}
                     </td>
                     <td className="max-w-[18rem] px-4 py-2.5 text-[var(--pe-color-text-secondary)]">
-                      {target.scoringContract || target.source}
+                      <p className="font-medium">
+                        {target.targetSourceStatus === "unresolved"
+                          ? "Unresolved"
+                          : target.targetSourceName || target.source || "Unresolved"}
+                        {target.targetSourceYear && ` (${target.targetSourceYear})`}
+                      </p>
+                      {target.targetSourceNotes}
+                      <details className="mt-1 break-words text-xs">
+                        <summary className="cursor-pointer">Source details</summary>
+                        {target.source !== target.targetSourceName && <p>{target.source}</p>}
+                        <p>{target.scoringContract}</p>
+                        {target.scenarioId && <p>Scenario {target.scenarioId}</p>}
+                        <p className="break-all">{target.targetSourceArtifact || target.datasetPath}</p>
+                        {target.targetSourceSha256 && (
+                          <p className="break-all">SHA-256 {target.targetSourceSha256}</p>
+                        )}
+                      </details>
                     </td>
                   </tr>
                 ))}
