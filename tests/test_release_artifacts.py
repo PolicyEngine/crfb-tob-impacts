@@ -667,6 +667,23 @@ def test_dashboard_defaults_to_full_75_year_surface():
     assert 'const viewMode: ViewMode = "75year";' in shell
     assert '{ label: "10-year", value: "10year" }' not in shell
     assert 'useState<DisplayUnit>("pctPayroll")' in shell
+    # The ten-year card starts in dollars, then follows every unit selection.
+    assert (
+        'const [tenYearUnit, setTenYearUnit] = useState<DisplayUnit>("dollars")'
+        in shell
+    )
+    unit_control = shell.split("<ControlLabel>Unit</ControlLabel>")[1].split("/>")[0]
+    assert "value={displayUnit}" in unit_control
+    assert "setDisplayUnit(unit)" in unit_control
+    assert "setTenYearUnit(unit)" in unit_control
+    ten_year = shell.split('label: "10-year effect"')[1].split("sign:")[0]
+    assert (
+        "pickUnit( totals.tenYear, totals.tenYearPctPayroll, totals.tenYearPctGdp, tenYearUnit, )"
+        in " ".join(ten_year.split())
+    )
+    assert "unit: DisplayUnit = displayUnit" in shell
+    assert 'if (unit === "dollars") return formatBillions(dollars)' in shell
+    assert 'formatPercent(unit === "pctPayroll" ? pctPayroll : pctGdp)' in shell
     # The summary card carries the four headline figures.
     assert 'label: "10-year effect"' in shell
     assert '"75-year total"' in shell

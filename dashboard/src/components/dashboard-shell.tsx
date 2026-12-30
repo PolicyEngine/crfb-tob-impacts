@@ -543,6 +543,7 @@ export function DashboardShell() {
   const [baselineScenario, setBaselineScenario] =
     useState<BaselineScenario>("currentLaw");
   const [displayUnit, setDisplayUnit] = useState<DisplayUnit>("pctPayroll");
+  const [tenYearUnit, setTenYearUnit] = useState<DisplayUnit>("dollars");
   const [trustFund, setTrustFund] = useState<"oasdi" | "hi">("oasdi");
   const [data, setData] = useState<Record<string, YearlyImpact[]>>({});
   const [loading, setLoading] = useState(true);
@@ -620,22 +621,19 @@ export function DashboardShell() {
       : "75-year total";
   const pvFramingCaption =
     "2026-2100, present value (Trustees effective trust-fund rates)";
-  // The four headline figures, each mapped to the active display unit. The
-  // per-fund "% GDP" and "% payroll" figures use their own dollar sign for the
-  // tone; the "% GDP" and "% payroll" totals use the total's sign.
+  // The ten-year card starts in nominal dollars until the first unit selection.
   const pickUnit = (
     dollars: number,
     pctPayroll: number,
     pctGdp: number,
-  ) =>
-    displayUnit === "dollars"
-      ? dollars
-      : isPctPayroll
-        ? pctPayroll
-        : pctGdp;
+    unit: DisplayUnit = displayUnit,
+  ) => {
+    if (unit === "dollars") return formatBillions(dollars);
+    return formatPercent(unit === "pctPayroll" ? pctPayroll : pctGdp);
+  };
   const summaryFigures: Array<{
     label: string;
-    value: number;
+    value: string;
     sign: number;
     caption: string;
   }> = [
@@ -645,6 +643,7 @@ export function DashboardShell() {
         totals.tenYear,
         totals.tenYearPctPayroll,
         totals.tenYearPctGdp,
+        tenYearUnit,
       ),
       sign: totals.tenYear,
       caption: "2026-2035 cumulative",
@@ -996,7 +995,10 @@ export function DashboardShell() {
                   <Segment
                     label="Unit"
                     value={displayUnit}
-                    onChange={setDisplayUnit}
+                    onChange={(unit: DisplayUnit) => {
+                      setDisplayUnit(unit);
+                      setTenYearUnit(unit);
+                    }}
                     options={[
                       { label: "$", value: "dollars" },
                       { label: "% payroll", value: "pctPayroll" },
@@ -1062,7 +1064,7 @@ export function DashboardShell() {
                   <MetricTile
                     key={figure.label}
                     label={figure.label}
-                    value={formatValue(figure.value, displayUnit)}
+                    value={figure.value}
                     tone={figure.sign >= 0 ? "positive" : "negative"}
                     caption={figure.caption}
                     accent
