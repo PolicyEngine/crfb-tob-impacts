@@ -75,7 +75,7 @@ The model-side branches that matter are:
 - `PolicyEngine/policyengine-us#6830`
   - Branch: `add-labor-supply-elasticity-age-heterogeneity`
   - Head SHA: `1902f30eef1a9c2f3c8e3e6b3b486f97e8063cca`
-  - This PR was never merged upstream. The old batch guide shows it was merged locally on top of `#6750` for dynamic runs.
+  - This PR was never merged upstream. The old batch guide shows it was merged locally on top of `#6750` for runs with labor supply responses.
 - `PolicyEngine/policyengine-us#6999`
   - Branch: `ss_tob_fix`
   - Merge SHA: `29e11d0a2178493c70a15c816f809efeeb38e6ad`
@@ -182,9 +182,11 @@ That writes:
 If a repo was dirty at run time, the archived repo tar captures `HEAD` and the
 bundle's patch artifacts capture the local delta on top of that commit.
 
-### Historical dynamic rerun
+### Historical labor supply rerun
 
-If the goal is to recreate the old dynamic stack as closely as possible, use a
+The former heading was “Historical dynamic rerun”.
+
+If the goal is to recreate the old labor supply stack as closely as possible, use a
 separate worktree for `policyengine-us` and locally merge the unmerged draft PR:
 
 ```bash

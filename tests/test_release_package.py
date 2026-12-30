@@ -164,11 +164,9 @@ def test_release_package_includes_current_contract_outputs_and_sources(tmp_path)
     assert package.archive_path is None
 
 
-def test_release_package_copies_contract_referenced_dynamic_manifest(
-    tmp_path, monkeypatch
-):
+def test_release_package_copies_contract_referenced_manifest(tmp_path, monkeypatch):
     module = load_package_module()
-    dynamic_manifest = (
+    contract_manifest = (
         REPO_ROOT
         / "docs"
         / "current"
@@ -176,20 +174,20 @@ def test_release_package_copies_contract_referenced_dynamic_manifest(
         / "baseline-dataset-manifest-v2pop.json"
     )
     static_required_paths = {source for _, source in module.REQUIRED_FILES}
-    assert dynamic_manifest.exists()
-    assert dynamic_manifest not in static_required_paths
+    assert contract_manifest.exists()
+    assert contract_manifest not in static_required_paths
 
-    monkeypatch.setattr(module, "contract_manifest_paths", lambda: [dynamic_manifest])
+    monkeypatch.setattr(module, "contract_manifest_paths", lambda: [contract_manifest])
 
     package = module.build_release_package(
         package_root=tmp_path,
-        package_name="test-release-package-dynamic-manifest",
+        package_name="test-release-package-contract-manifest",
         archive=False,
     )
     manifest = json.loads(package.manifest_path.read_text(encoding="utf-8"))
     included = {record["path"] for record in manifest["files"]}
 
-    assert str(dynamic_manifest.relative_to(REPO_ROOT)) in included
+    assert str(contract_manifest.relative_to(REPO_ROOT)) in included
 
 
 @pytest.mark.parametrize(

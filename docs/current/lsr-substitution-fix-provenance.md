@@ -27,7 +27,7 @@ purge did clear).
   2026-04-16); core 3.24.0–3.24.3 (2026-04-17) could not load/run
   policyengine-us at all; dead from core 3.24.4 (2026-04-18) through 3.30.0.
   The June 12 production behavioral runs (core 3.26.1) were inside the dead
-  window. The v1-era dynamic panel (December 2025, since removed from the
+  window. The v1-era behavioral panel (December 2025, since removed from the
   release surface) predated the window and had a live channel.
 
 ## Certified-environment patch

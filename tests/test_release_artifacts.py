@@ -2,6 +2,7 @@ import ast
 import json
 from pathlib import Path
 import subprocess
+from zipfile import ZipFile
 
 import pandas as pd
 import pytest
@@ -986,3 +987,92 @@ def test_hi_payroll_denominator_follows_tr2026_ratio_path():
         merged["hi_taxable_payroll_x"]
         > merged["taxable_payroll_in_billion_nominal_usd_tr2026"]
     ).all()
+
+
+LEGACY_TERM = "dynamic"
+HISTORICAL_LABEL = f"The former heading was “Historical {LEGACY_TERM} rerun”."
+
+
+def _check_release_terminology(root, paths):
+    files = set(paths)
+    for directory in (
+        "dashboard/public",
+        "dashboard/out",
+        "paper/_build",
+        ".vercel-site",
+        "results",
+    ):
+        files.update((root / directory).rglob("*"))
+
+    violations = []
+    for path in sorted(files):
+        name = path.relative_to(root).as_posix()
+        if LEGACY_TERM in name.casefold():
+            violations.append(name)
+        if not path.is_file() or path.suffix.lower() in {".h5", ".hdf5", ".zip"}:
+            continue
+        if path.suffix.lower() == ".xlsx":
+            with ZipFile(path) as workbook:
+                for member in workbook.namelist():
+                    if (
+                        member.endswith(".xml")
+                        and LEGACY_TERM.encode() in workbook.read(member).lower()
+                    ):
+                        violations.append(f"{name}:{member}")
+            continue
+        data = path.read_bytes()
+        if b"\0" in data or LEGACY_TERM.encode() not in data.lower():
+            continue
+        for number, line in enumerate(data.decode(errors="replace").splitlines(), 1):
+            if name == "REPRODUCIBILITY.md" and line == HISTORICAL_LABEL:
+                continue
+            if name == "tests/test_release_artifacts.py":
+                # Only the obsolete notebook, stale glob and negative fixtures.
+                for literal in (
+                    '"dynamic"',
+                    "*dynamic_results*",
+                    "test_legacy_dynamic_notebook_path_is_removed",
+                    "policy-impacts-dynamic.ipynb",
+                    "policy_impacts_dynamic",
+                    "DyNaMiC",
+                ):
+                    line = line.replace(literal, "")
+            if LEGACY_TERM in line.casefold():
+                violations.append(f"{name}:{number}")
+    assert not violations, f"legacy terminology in {violations}"
+
+
+def test_release_terminology():
+    paths = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=REPO_ROOT,
+        text=True,
+    )
+    _check_release_terminology(
+        REPO_ROOT, [REPO_ROOT / p for p in paths.split("\0") if p]
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("scores.csv", "year,DyNaMiC_score\n"),
+        ("index.html", "<h1>DyNaMiC</h1>"),
+        ("DyNaMiC/schema.json", "{}"),
+    ],
+)
+def test_release_terminology_rejects_generated_artifacts(tmp_path, name, content):
+    path = tmp_path / ".vercel-site" / name
+    path.parent.mkdir(parents=True)
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(AssertionError, match="legacy terminology"):
+        _check_release_terminology(tmp_path, [])
+
+
+def test_release_terminology_limits_historical_quote(tmp_path):
+    path = tmp_path / "REPRODUCIBILITY.md"
+    path.write_text(HISTORICAL_LABEL, encoding="utf-8")
+    _check_release_terminology(tmp_path, [path])
+    path.write_text(HISTORICAL_LABEL + "\nDyNaMiC", encoding="utf-8")
+    with pytest.raises(AssertionError, match="legacy terminology"):
+        _check_release_terminology(tmp_path, [path])
