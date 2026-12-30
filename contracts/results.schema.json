@@ -16,6 +16,41 @@
   "generated_at": {
    "type": "string"
   },
+  "behavioral_interpolation": {
+   "type": "object",
+   "required": ["method", "fallbacks", "revenue_comparison"],
+   "properties": {
+    "method": {"type": "string"},
+    "fallbacks": {
+     "type": "array",
+     "uniqueItems": true,
+     "items": {
+      "type": "object",
+      "required": ["reform_name", "column", "segment", "method"],
+      "properties": {
+       "reform_name": {"type": "string"},
+       "column": {"type": "string"},
+       "segment": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {"type": "integer"}
+       },
+       "method": {
+        "enum": ["sign_flip_segment_value_interpolation", "zero_static_segment_value_interpolation"]
+       }
+      }
+     }
+    },
+    "revenue_comparison": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object",
+      "required": ["sign_mismatch_years", "static", "behavioral", "max_absolute_replay_error_billions"]
+     }
+    }
+   }
+  },
   "lineage": {
    "type": "object",
    "required": [
@@ -180,7 +215,8 @@
        "exact_full_h5",
        "linear_interpolation_between_full_h5_years",
        "exact_behavioral_endpoint_full_h5",
-       "linear_interpolation_between_behavioral_endpoint_ratios"
+       "linear_interpolation_between_behavioral_endpoint_ratios",
+       "linear_interpolation_between_behavioral_endpoint_values"
       ]
      },
      "revenue_impact_billions": {

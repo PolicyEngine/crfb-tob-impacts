@@ -192,6 +192,7 @@ def _behavioral_annual_for_reform(
         else:
             segment = _bracketing_anchors(anchor_years, year)
 
+        revenue_method = "linear_interpolation_between_behavioral_endpoint_ratios"
         for column in IMPACT_RATIO_COLUMNS:
             if (
                 column not in static_group.columns
@@ -225,17 +226,23 @@ def _behavioral_annual_for_reform(
             # understated the exact option12@2062 behavioral anchor by 2x.
             # Interpolate the behavioral values directly on such segments.
             sign_flip = anchor_statics[left] * anchor_statics[right] < 0
-            if sign_flip or any(
-                pd.isna(value) for value in anchor_ratios.values()
-            ):
-                if sign_flip and year == left + 1:
+            if sign_flip or any(pd.isna(value) for value in anchor_ratios.values()):
+                if column == "revenue_impact":
+                    revenue_method = (
+                        "linear_interpolation_between_behavioral_endpoint_values"
+                    )
+                if year == left + 1:
                     # One record per (reform, column, segment).
                     fallback_records.append(
                         {
                             "reform_name": reform_name,
                             "segment": [int(left), int(right)],
                             "column": column,
-                            "method": "sign_flip_segment_value_interpolation",
+                            "method": (
+                                "sign_flip_segment_value_interpolation"
+                                if sign_flip
+                                else "zero_static_segment_value_interpolation"
+                            ),
                         }
                     )
                 row[column] = _interpolate_ratio(
@@ -310,10 +317,8 @@ def _behavioral_annual_for_reform(
                 row[column] = ""
             row["run_prefix"] = INTERPOLATED_RUN_PREFIX
             row["baseline_source"] = INTERPOLATED_BASELINE_SOURCE
-            row["source"] = "linear_interpolation_between_behavioral_endpoint_ratios"
-            row["full_h5_result_type"] = (
-                "linear_interpolation_between_behavioral_endpoint_ratios"
-            )
+            row["source"] = revenue_method
+            row["full_h5_result_type"] = revenue_method
         rows.append(row)
 
     return pd.DataFrame(rows)
@@ -401,10 +406,7 @@ def build_behavioral_display(
             ).sum()
         ),
         "dashboard_interpolated_rows": int(
-            (
-                display["full_h5_result_type"]
-                == "linear_interpolation_between_behavioral_endpoint_ratios"
-            ).sum()
+            display["full_h5_result_type"].ne("exact_behavioral_endpoint_full_h5").sum()
         ),
         "interpolation_method": (
             "For each reform and impact metric, compute behavioral/static ratios "

@@ -193,3 +193,32 @@ def test_targets_use_microcosm_grammar(contract: dict) -> None:
             "source",
         }
         assert target["aggregation"] in {"sum", "count", "mean"}
+
+
+def test_option12_sign_flip_contract(contract: dict) -> None:
+    rows = {
+        row["year"]: row
+        for row in contract["results"]
+        if row["reform"] == "option12" and row["scoring_type"] == "behavioral"
+    }
+    assert rows[2050]["result_type"] == (
+        "linear_interpolation_between_behavioral_endpoint_values"
+    )
+    assert rows[2050]["revenue_impact_billions"] == -27.5014068651
+    assert rows[2062]["result_type"] == "exact_behavioral_endpoint_full_h5"
+    audit = contract["behavioral_interpolation"]
+    assert {
+        "reform_name": "option12",
+        "column": "revenue_impact",
+        "segment": [2026, 2062],
+        "method": "sign_flip_segment_value_interpolation",
+    } in audit["fallbacks"]
+    comparison = audit["revenue_comparison"]["option12"]
+    assert 2050 in comparison["sign_mismatch_years"]
+    impacts = {y: row["revenue_impact_billions"] for y, row in rows.items()}
+    assert comparison["behavioral"]["peak_absolute_billions"] == max(
+        map(abs, impacts.values())
+    )
+    assert comparison["behavioral"]["largest_annual_change_year"] == max(
+        sorted(impacts)[1:], key=lambda y: abs(impacts[y] - impacts[y - 1])
+    )

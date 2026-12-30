@@ -27,6 +27,9 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
+from scripts.publish_behavioral_endpoint_dashboard_results import (  # noqa: E402
+    _behavioral_annual_for_reform,
+)
 from src.tob_baseline import file_sha256  # noqa: E402
 
 BASE_DATASET = {
@@ -173,6 +176,60 @@ def _supplemental_baseline_manifest_paths(
     return tuple(paths)
 
 
+def _revenue_summary(series: pd.Series) -> dict:
+    changes = series.diff()
+    year = int(changes.abs().idxmax())
+    return {
+        "peak_absolute_billions": float(series.abs().max()),
+        "largest_annual_change_year": year,
+        "largest_annual_change_billions": float(changes.loc[year]),
+    }
+
+
+def _behavioral_audit(display: pd.DataFrame) -> dict:
+    """Replay anchor choices for legacy CSV labels, keeping published amounts."""
+    fallbacks = []
+    comparisons = {}
+    behavioral = display[display["scoring_type"] == "behavioral"]
+    for reform, group in behavioral.groupby("reform_name"):
+        static = display[
+            (display["scoring_type"] == "static") & (display["reform_name"] == reform)
+        ]
+        exact = group["full_h5_result_type"] == EXACT_RESULT_TYPES["behavioral"]
+        replay = _behavioral_annual_for_reform(
+            reform_name=reform,
+            static_group=static,
+            endpoint_group=group[exact],
+            fallback_records=fallbacks,
+        ).set_index("year")
+        display.loc[group.index, "full_h5_result_type"] = group["year"].map(
+            replay["full_h5_result_type"]
+        )
+        base = static.set_index("year")["revenue_impact"].sort_index()
+        impact = group.set_index("year")["revenue_impact"].sort_index()
+        mismatch = (base > 0) != (impact > 0)
+        mismatch |= (base < 0) != (impact < 0)
+        comparisons[reform] = {
+            "sign_mismatch_years": impact.index[mismatch].tolist(),
+            "static": _revenue_summary(base),
+            "behavioral": _revenue_summary(impact),
+            "max_absolute_replay_error_billions": float(
+                (impact - replay["revenue_impact"]).abs().max()
+            ),
+        }
+    return {
+        "method": (
+            "Result type describes revenue impact. Between exact anchors, "
+            "multiply static impacts by linearly interpolated behavioral/static "
+            "ratios. For the listed metrics and intervals, interpolate behavioral "
+            "values directly across a static sign change or undefined ratio. "
+            "Fallbacks precede recomputation of TOB totals and structural net impacts."
+        ),
+        "fallbacks": [record for record in fallbacks if "segment" in record],
+        "revenue_comparison": comparisons,
+    }
+
+
 def build_contract(
     display_path: Path,
     baseline_manifest_path: Path,
@@ -258,6 +315,7 @@ def build_contract(
             )
         return year_sha[year]
 
+    behavioral_audit = _behavioral_audit(display)
     results = []
     for _, row in display.iterrows():
         year = int(row["year"])
@@ -274,9 +332,7 @@ def build_contract(
             baseline_sha = _baseline_sha_for_exact_row(reform, year, row_run_prefix)
         else:
             nearest_sha_year = (
-                year
-                if year in year_sha
-                else min(year_sha, key=lambda y: abs(y - year))
+                year if year in year_sha else min(year_sha, key=lambda y: abs(y - year))
             )
             baseline_sha = year_sha[nearest_sha_year]
         lineage: dict = {
@@ -338,6 +394,7 @@ def build_contract(
     )
     return {
         "schema": "crfb_results_contract/v1",
+        "behavioral_interpolation": behavioral_audit,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "lineage": {
             "base_dataset": BASE_DATASET,

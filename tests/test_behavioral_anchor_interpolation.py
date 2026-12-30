@@ -118,6 +118,9 @@ def test_sign_flip_segment_interpolates_values_not_ratios():
     year = 2063  # halfway
     expected = -90.0 + (235.0 - (-90.0)) * ((year - 2026) / (2100 - 2026))
     assert out.loc[year, "revenue_impact"] == pytest.approx(expected)
+    method = "linear_interpolation_between_behavioral_endpoint_values"
+    assert out.loc[year, "full_h5_result_type"] == method
+    assert out.loc[year, "source"] == method
     assert any(
         f.get("method") == "sign_flip_segment_value_interpolation"
         and f.get("column") == "revenue_impact"
