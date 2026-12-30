@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 import glob
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from src.balanced_fix import (
     BALANCED_FIX_REFORMS,
     BALANCED_FIX_SPOT_CHECK_YEARS,
 )
+from src.tax_assumption_loader import TRUSTEES_2025_CORE_THRESHOLDS_ASSUMPTION
 from src.trust_fund_allocation import split_revenue_impacts
 
 
@@ -151,13 +153,60 @@ def discover_anchor_paths(
     return sorted(paths)
 
 
-def load_anchor_rows(anchor_paths: list[Path]) -> pd.DataFrame:
+def _validate_stack(frame: pd.DataFrame, meta: dict, run_prefix: str) -> None:
+    year = meta.get("year")
+    state = meta.get("balanced_fix_state") or {}
+    assumption = TRUSTEES_2025_CORE_THRESHOLDS_ASSUMPTION
+    if (
+        meta.get("schema") != "crfb_balanced_fix_year_result/v1"
+        or year not in BALANCED_FIX_PUBLISH_ANCHOR_YEARS
+        or state.get("year") != year
+        or not run_prefix.strip()
+        or "adhoc" in run_prefix.lower().replace("-", "").replace("_", "")
+        or meta.get("run_prefix") != run_prefix
+        or state.get("tax_assumption_name") != assumption
+        or state.get("tax_assumption_active") is not True
+        or state.get("tax_assumption_start_year") != 2035
+        or state.get("tax_assumption_end_year") != 2100
+    ):
+        raise ValueError(f"Invalid solvent year metadata for {year}")
+    expected = {
+        "year": year,
+        "run_prefix": run_prefix,
+        "solvent_baseline": "ss_solvent",
+        "scoring_type": "static",
+        "baseline_tax_assumption_name": assumption,
+        "baseline_tax_assumption_active": True,
+    }
+    for column, value in expected.items():
+        if column not in frame or not frame[column].eq(value).all():
+            raise ValueError(f"Invalid {column} for solvent anchor {year}")
+    for column in ("baseline_ss_benefits", "reform_ss_benefits"):
+        if column not in frame:
+            raise ValueError(f"Missing {column} for solvent anchor {year}")
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+        if not frame[column].map(math.isfinite).all():
+            raise ValueError(f"Missing {column} for solvent anchor {year}")
+    delta = frame["baseline_ss_benefits"] - frame["reform_ss_benefits"]
+    if delta.abs().gt(1e6).any():
+        raise ValueError(f"Solvent benefit difference exceeds $1 million in {year}")
+    for field in ("tax_assumption_start_year", "tax_assumption_end_year"):
+        frame[field] = state[field]
+
+
+def load_anchor_rows(
+    anchor_paths: list[Path], run_prefix: str = DEFAULT_RUN_PREFIX
+) -> pd.DataFrame:
     if not anchor_paths:
         raise FileNotFoundError("No balanced-fix anchor CSVs found.")
 
     frames = []
     for path in anchor_paths:
         frame = pd.read_csv(path)
+        meta = json.loads(path.with_suffix(".metadata.json").read_text())
+        if meta.get("rows_csv_sha256") != file_sha256(path):
+            raise ValueError(f"Anchor CSV digest mismatch: {path}")
+        _validate_stack(frame, meta, run_prefix)
         frame["anchor_source_path"] = str(
             path.relative_to(REPO) if path.is_relative_to(REPO) else path
         )
@@ -168,7 +217,11 @@ def load_anchor_rows(anchor_paths: list[Path]) -> pd.DataFrame:
     anchors["year"] = anchors["year"].astype(int)
     anchors["reform_name"] = anchors["reform_name"].astype(str)
     anchors = anchors[anchors["year"].isin(BALANCED_FIX_PUBLISH_ANCHOR_YEARS)].copy()
-    anchors = anchors.drop_duplicates(["reform_name", "year"], keep="last")
+    keys = ["reform_name", "year"]
+    content = anchors.drop(columns=["anchor_source_path", "anchor_source_sha256"])
+    if content.drop_duplicates().duplicated(keys).any():
+        raise ValueError("Conflicting balanced-fix anchors for the same reform/year")
+    anchors = anchors.drop_duplicates(keys)
 
     required = {
         (reform, year)
@@ -354,7 +407,7 @@ def write_outputs(
 def main() -> int:
     args = parse_args()
     anchor_paths = discover_anchor_paths(args.anchor_csv, args.anchor_glob)
-    anchors = load_anchor_rows(anchor_paths)
+    anchors = load_anchor_rows(anchor_paths, args.run_prefix)
     current_law = current_law_default_rows(pd.read_csv(args.results))
     result = build_balanced_fix_results(anchors, current_law)
     metadata = metadata_for(

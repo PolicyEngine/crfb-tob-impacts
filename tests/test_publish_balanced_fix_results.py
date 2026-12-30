@@ -11,8 +11,11 @@ from scripts.publish_balanced_fix_results import (
     INTERPOLATED_RESULT_TYPE,
     build_balanced_fix_results,
     current_law_default_rows,
+    file_sha256,
+    load_anchor_rows,
 )
-from src.balanced_fix import BALANCED_FIX_REFORMS
+from src.balanced_fix import BALANCED_FIX_PUBLISH_ANCHOR_YEARS, BALANCED_FIX_REFORMS
+from src.tax_assumption_loader import TRUSTEES_2025_CORE_THRESHOLDS_ASSUMPTION
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -59,6 +62,10 @@ def _anchor(
     row.update(
         {
             "solvent_baseline": "ss_solvent",
+            "baseline_tax_assumption_name": TRUSTEES_2025_CORE_THRESHOLDS_ASSUMPTION,
+            "baseline_ss_benefits": 5000000.0000,
+            "reform_ss_benefits": 5000000.0000,
+            "run_prefix": DEFAULT_RUN_PREFIX,
             "solvent_oasdi_impact": oasdi,
             "solvent_medicare_hi_impact": hi,
             "solvent_general_fund_impact": revenue_impact - oasdi - hi,
@@ -165,3 +172,82 @@ def test_balanced_fix_publisher_default_prefix_matches_public_metadata():
     # The metadata counter must track the tag the build step actually writes.
     assert metadata["interpolated_rows"] == 244
     assert metadata["exact_rows"] == 20
+
+
+def _raw_anchors(tmp_path, *, changes=None, duplicate=False):
+    paths = []
+    for year in BALANCED_FIX_PUBLISH_ANCHOR_YEARS:
+        rows = [_anchor(r, year, 10, 6, 4) for r in BALANCED_FIX_REFORMS]
+        if year == 2100:
+            rows[-1].update(changes or {})
+            if duplicate:
+                rows.append(dict(rows[-1], revenue_impact=11))
+        path = tmp_path / f"{year}.csv"
+        pd.DataFrame(rows).to_csv(path, index=False)
+        metadata = {
+            "schema": "crfb_balanced_fix_year_result/v1",
+            "year": year,
+            "run_prefix": DEFAULT_RUN_PREFIX,
+            "rows_csv_sha256": file_sha256(path),
+            "balanced_fix_state": {
+                "year": year,
+                "tax_assumption_name": TRUSTEES_2025_CORE_THRESHOLDS_ASSUMPTION,
+                "tax_assumption_active": True,
+                "tax_assumption_start_year": 2035,
+                "tax_assumption_end_year": 2100,
+            },
+        }
+        path.with_suffix(".metadata.json").write_text(json.dumps(metadata))
+        paths.append(path)
+    return paths
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"reform_ss_benefits": 6000001.0000},
+        {"baseline_ss_benefits": None},
+        {"baseline_tax_assumption_name": None},
+        {"run_prefix": "special-case-adhoc"},
+        {"solvent_baseline": "current_law"},
+    ],
+)
+def test_invalid_stack(tmp_path, changes):
+    with pytest.raises(ValueError):
+        load_anchor_rows(_raw_anchors(tmp_path, changes=changes))
+
+
+def test_stack_boundary_and_conflict(tmp_path):
+    paths = _raw_anchors(tmp_path, changes={"reform_ss_benefits": 6000000.0000})
+    assert len(load_anchor_rows(paths)) == 20
+    with pytest.raises(ValueError, match="Conflicting"):
+        load_anchor_rows(_raw_anchors(tmp_path, duplicate=True))
+
+
+def test_shared_cut(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import src.balanced_fix as bf
+
+    state = SimpleNamespace(
+        year=2100,
+        dataset_path="test.h5",
+        current_law_reform="tax",
+        rate_reform="rates",
+        reduced_social_security=[90.0000],
+    )
+    factory = Mock()
+    monkeypatch.setattr(bf, "dataset_microsimulation", factory)
+    for extra in (None, "roth"):
+        sim = bf.build_solvent_sim_from_state(state, extra_reform=extra)
+        sim.set_input.assert_called_with("social_security", 2100, [90.0000])
+        expected = ("tax", "rates") + ((extra,) if extra else ())
+        assert factory.call_args.kwargs["reform"] == expected
+    totals = bf.ScenarioAggregate(100, 2, 3, 5, 90, 200, 0, 0)
+    row = bf.result_row_with_split(
+        reform_id="option12",
+        year=2100,
+        baseline=bf.baseline_result_from_aggregate(totals),
+        reform_aggregate=totals,
+    )
+    assert row["baseline_ss_benefits"] == row["reform_ss_benefits"] == 90.0000

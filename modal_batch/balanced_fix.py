@@ -666,6 +666,7 @@ def compute_balanced_fix_year_remote(payload: dict[str, Any]) -> dict[str, Any]:
                 reform_aggregate=reform_aggregate,
             )
         )
+        rows[-1]["run_prefix"] = run_prefix
         print(f"[balanced-fix] {year}: saving {reform_id} H5", flush=True)
         h5_artifacts[str(reform_id)] = _save_scenario_h5(
             sim=reform_sim,

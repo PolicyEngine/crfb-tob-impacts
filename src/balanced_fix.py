@@ -291,6 +291,8 @@ class SolventBaselineState:
             "dataset_path": self.dataset_path,
             "tax_assumption_name": self.tax_assumption_contract.name,
             "tax_assumption_active": self.tax_assumption_contract.active,
+            "tax_assumption_start_year": self.tax_assumption_contract.start_year,
+            "tax_assumption_end_year": self.tax_assumption_contract.end_year,
             "hi_expenditures": float(self.hi_expenditures),
             "gap_before": self.gap_before.to_dict(),
             "gap_after_stage1": self.gap_after_stage1.to_dict(),
@@ -802,6 +804,9 @@ def result_row_with_split(
         allocation_mode="baselineShares",
     )
     row["solvent_baseline"] = "ss_solvent"
+    # Keep these audit totals in dollars through scale_result_rows_to_billions.
+    row["baseline_ss_benefits"] = baseline.social_security
+    row["reform_ss_benefits"] = reform_aggregate.social_security
     row["solvent_oasdi_impact"] = oasdi_impact
     row["solvent_medicare_hi_impact"] = hi_impact
     row["solvent_general_fund_impact"] = (
