@@ -58,16 +58,22 @@ DEFAULT_LIVE_STATUS = REPO / "dashboard" / "public" / "data" / "live_reform_stat
 # Exact cells scored on the certified-reproduction dataset family carry that
 # family's baseline H5, not the published-family dataset the primary manifest
 # records for the same year (audit M-05: magi100/tax_panel_2005@2035). Resolve
-# each exact row's baseline sha from the manifest matching its run prefix;
-# rows without a mapped prefix fall back to the merged primary-first map.
-MANIFEST_NAME_BY_RUN_PREFIX = (
-    ("certinfill_9f1260b_", "baseline-dataset-manifest-9f1260b-certinfill.json"),
-    ("magi100_certrepro_", "baseline-dataset-manifest-anchor2032-2033.json"),
-    ("tax_panel_2005_certrepro_", "baseline-dataset-manifest-anchor2032-2033.json"),
-    ("anchor2062_", "baseline-dataset-manifest-anchor2032-2033.json"),
-    ("option6_bracketfix_", "baseline-dataset-manifest-anchor2032-2033.json"),
-    ("anchor_behavioral_", "baseline-dataset-manifest-anchor2032-2033.json"),
-)
+# each exact row from its complete run identifier, including the vintage.
+PRIMARY_RUNS = {
+    "v2pop_tr2026_20260611",
+    "v2pop_tr2026_noclone_20260612",
+    "noclone_farfix_20260722",
+    "lsrfix_behavioral_20260719",
+}
+CERTIFIED_MANIFEST = "baseline-dataset-manifest-anchor2032-2033.json"
+MANIFEST_NAME_BY_RUN_PREFIX = {
+    "certinfill_9f1260b_20260625": "baseline-dataset-manifest-9f1260b-certinfill.json",
+    "magi100_certrepro_20260706": CERTIFIED_MANIFEST,
+    "tax_panel_2005_certrepro_20260717": CERTIFIED_MANIFEST,
+    "anchor2062_20260723": CERTIFIED_MANIFEST,
+    "option6_bracketfix_20260723": CERTIFIED_MANIFEST,
+    "anchor_behavioral_20260723": CERTIFIED_MANIFEST,
+}
 
 EXACT_RESULT_TYPES = {
     "static": "exact_full_h5",
@@ -132,11 +138,18 @@ def targets_in_microcosm_grammar(anchor_years: list[int]) -> list[dict]:
 def _year_sha_from_manifest(path: Path) -> dict[int, str]:
     manifest = json.loads(path.read_text())
     year_records = manifest.get("years") or manifest.get("datasets") or {}
-    if isinstance(year_records, list):
-        year_records = {str(r["year"]): r for r in year_records}
-    return {
-        int(y): r["h5_sha256"] for y, r in year_records.items() if r.get("h5_sha256")
-    }
+    records = (
+        ((record["year"], record) for record in year_records)
+        if isinstance(year_records, list)
+        else year_records.items()
+    )
+    by_year = {}
+    for key, record in records:
+        year = int(key)
+        if year in by_year or int(record.get("year", year)) != year:
+            raise ValueError(f"Ambiguous year {year} in {path}")
+        by_year[year] = record.get("h5_sha256")
+    return {year: sha for year, sha in by_year.items() if sha}
 
 
 def _resolve_repo_path(path: Path) -> Path:
@@ -193,9 +206,7 @@ def build_contract(
         supplemental_baseline_manifest_paths,
     )
     supplemental_manifest_paths: list[str] = []
-    year_sha_by_manifest_name: dict[str, dict[int, str]] = {
-        baseline_manifest_path.name: dict(year_sha)
-    }
+    year_sha_by_manifest = {baseline_manifest_path: dict(year_sha)}
     for supplemental_path in supplemental_baseline_manifest_paths:
         if not supplemental_path.exists():
             if strict_supplemental_manifests:
@@ -206,7 +217,7 @@ def build_contract(
             continue
         supplemental_manifest_paths.append(str(supplemental_path.relative_to(REPO)))
         supplemental_year_sha = _year_sha_from_manifest(supplemental_path)
-        year_sha_by_manifest_name[supplemental_path.name] = supplemental_year_sha
+        year_sha_by_manifest[supplemental_path] = supplemental_year_sha
         for year, h5_sha in supplemental_year_sha.items():
             year_sha.setdefault(year, h5_sha)
 
@@ -236,27 +247,27 @@ def build_contract(
     def _baseline_sha_for_exact_row(
         reform: str, year: int, run_prefix: str | None
     ) -> str:
-        if isinstance(run_prefix, str):
-            for prefix, manifest_name in MANIFEST_NAME_BY_RUN_PREFIX:
-                if run_prefix.startswith(prefix):
-                    if manifest_name not in year_sha_by_manifest_name:
-                        # Caller supplied a different manifest set; fall back
-                        # to the merged map (and its canonical error).
-                        break
-                    by_year = year_sha_by_manifest_name[manifest_name]
-                    if year in by_year:
-                        return by_year[year]
-                    raise ValueError(
-                        f"Exact row {reform} {year} (prefix {run_prefix}) maps "
-                        f"to manifest {manifest_name}, which lacks year {year}."
-                    )
-        if year not in year_sha:
+        if run_prefix in PRIMARY_RUNS:
+            if baseline_manifest_path not in {
+                DEFAULT_BASELINE_MANIFEST,
+                DEFAULT_BASELINE_MANIFEST.with_name(
+                    "baseline-dataset-manifest-v2pop.json"
+                ),
+            }:
+                raise ValueError(f"Unapproved primary manifest for {run_prefix}")
+            expected_path = baseline_manifest_path
+        elif run_prefix and run_prefix in MANIFEST_NAME_BY_RUN_PREFIX:
+            manifest_name = MANIFEST_NAME_BY_RUN_PREFIX[run_prefix]
+            expected_path = DEFAULT_BASELINE_MANIFEST.with_name(manifest_name)
+        else:
+            raise ValueError(f"Unknown run prefix {run_prefix!r} for {reform} {year}")
+        by_year = year_sha_by_manifest.get(expected_path, {})
+        if year not in by_year:
             raise ValueError(
                 "Exact full-H5 row lacks same-year baseline lineage: "
-                f"{reform} {year}. Add a supplemental baseline manifest covering "
-                "that exact year."
+                f"{reform} {year} ({run_prefix}) requires {expected_path.name}."
             )
-        return year_sha[year]
+        return by_year[year]
 
     results = []
     for _, row in display.iterrows():
@@ -284,7 +295,7 @@ def build_contract(
         }
         if exact:
             cell = cell_sha.get((reform, year), {}) if scoring == "static" else {}
-            lineage["run_prefix"] = row_run_prefix or cell.get("run_prefix")
+            lineage["run_prefix"] = row_run_prefix
             row_sha = row.get("output_h5_sha256")
             sha = (
                 str(row_sha)

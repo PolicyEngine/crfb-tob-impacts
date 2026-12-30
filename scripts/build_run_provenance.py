@@ -229,6 +229,14 @@ def build(
             raise ValueError(f"{key}: metadata disagrees on {disagreements}")
         by_run[row.run_prefix].append(metadata)
         validation = metadata["baseline_dataset_validation"]
+        manifest_sha = validation.get("manifest_sha256")
+        if "lineage" in contract or manifest_sha is not None:
+            if (
+                not isinstance(manifest_sha, str)
+                or len(manifest_sha) != 64
+                or any(char not in "0123456789abcdef" for char in manifest_sha)
+            ):
+                raise ValueError(f"{key}: missing or invalid baseline manifest SHA-256")
         try:
             validate_production_calibration(
                 validation["metadata_validation"]["metadata"],
@@ -241,10 +249,27 @@ def build(
         if not figures_agree(first, baseline):
             raise ValueError(f"{key}: baseline figures differ for the same H5 hash")
 
-    runs = [
-        {"run_prefix": run, **from_results[run], **run_summary(run, metadatas)}
-        for run, metadatas in by_run.items()
-    ]
+    runs = []
+    for run, metadatas in by_run.items():
+        # Separate run prefixes declare distinct snapshots, even in the same year.
+        digest = one_value(
+            (
+                item["baseline_dataset_validation"].get("manifest_sha256")
+                for item in metadatas
+            ),
+            "baseline manifest SHA-256",
+            run,
+        )
+        if digest is None and len(metadatas) > 1:
+            raise ValueError(f"{run}: missing baseline manifest SHA-256")
+        runs.append(
+            {
+                "run_prefix": run,
+                "baseline_manifest_sha256": digest,
+                **from_results[run],
+                **run_summary(run, metadatas),
+            }
+        )
     runs.sort(key=lambda run: (run["created"][0], run["run_prefix"]))
     return {
         "schema": SCHEMA,

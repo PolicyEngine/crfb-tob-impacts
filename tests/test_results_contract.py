@@ -193,3 +193,73 @@ def test_targets_use_microcosm_grammar(contract: dict) -> None:
             "source",
         }
         assert target["aggregation"] in {"sum", "count", "mean"}
+
+
+def test_2035_manifest_families():
+    built = build_contract(
+        DEFAULT_DISPLAY, DEFAULT_BASELINE_MANIFEST, DEFAULT_LIVE_STATUS
+    )
+    hashes = {
+        row["lineage"]["run_prefix"]: row["lineage"]["baseline_year_h5_sha256"]
+        for row in built["results"]
+        if row["year"] == 2035 and row["result_type"] == "exact_full_h5"
+    }
+    assert hashes["magi100_certrepro_20260706"].startswith("088c1f27")
+    assert hashes["v2pop_tr2026_20260611"].startswith("f4d5549d")
+
+
+def test_unknown_magi_run(tmp_path):
+    import pandas as pd
+
+    display = pd.read_csv(DEFAULT_DISPLAY)
+    magi = (display.year == 2035) & (display.run_prefix == "magi100_certrepro_20260706")
+    assert magi.sum() == 1
+    display.loc[magi, "run_prefix"] = "unknown-test"
+    path = tmp_path / "display.csv"
+    display.to_csv(path, index=False)
+    with pytest.raises(ValueError, match="unknown-test"):
+        build_contract(path, DEFAULT_BASELINE_MANIFEST, DEFAULT_LIVE_STATUS)
+
+
+def test_ambiguous_year(tmp_path):
+    from build_results_contract import _year_sha_from_manifest
+
+    path = tmp_path / "manifest.json"
+    records = [{"year": 2035, "h5_sha256": digest} for digest in ("a", "b")]
+    path.write_text(json.dumps({"datasets": records}))
+    with pytest.raises(ValueError, match="2035"):
+        _year_sha_from_manifest(path)
+
+
+def test_one_manifest_per_run():
+    from copy import deepcopy
+
+    import pandas as pd
+    from tests.test_paper_text import complete_fixture, provenance
+
+    results, contract, metadata = complete_fixture()
+    results = pd.concat([results, results.assign(reform_name="option2")])
+    contract["results"].append(dict(contract["results"][0], reform="option2"))
+    metadata["baseline_dataset_validation"]["manifest_sha256"] = "a" * 64
+    other = deepcopy(metadata)
+    other["reform_id"] = "option2"
+    validation = other["baseline_dataset_validation"]
+
+    def load(row):
+        return metadata if row.reform_name == "option1" else other
+
+    validation["manifest_sha256"] = "b" * 64
+    with pytest.raises(ValueError, match="manifest"):
+        provenance.build(results, contract, load)
+    validation["manifest_sha256"] = "a" * 64
+    run = provenance.build(results, contract, load)["runs"][0]
+    assert run["baseline_manifest_sha256"] == "a" * 64
+
+
+def test_release_requires_manifest_hash():
+    from tests.test_paper_text import complete_fixture, provenance
+
+    results, contract, metadata = complete_fixture()
+    contract["lineage"] = {"baseline_build": {}}
+    with pytest.raises(ValueError, match="manifest SHA-256"):
+        provenance.build(results, contract, lambda row: metadata)
