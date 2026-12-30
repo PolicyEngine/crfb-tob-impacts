@@ -13,8 +13,6 @@ if str(REPO_ROOT) not in sys.path:
 from src.tob_baseline import (
     build_tob_baseline_tr2026,
     GENERATED_BASELINE_PATH,
-    HI_METHODS,
-    build_tob_baseline,
     validate_generated_baseline,
     write_tob_baseline,
     write_tob_baseline_manifest,
@@ -23,14 +21,7 @@ from src.tob_baseline import (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Generate a source-documented TOB baseline series."
-    )
-    parser.add_argument(
-        "--hi-method",
-        choices=sorted(HI_METHODS),
-        required=False,
-        default="current_law",
-        help="How to derive the HI annual path while the public CMS post-OBBBA annual series remains unresolved.",
+        description="Generate the TR2026 current-law TOB baseline using annual CMS HI values."
     )
     parser.add_argument(
         "--output",

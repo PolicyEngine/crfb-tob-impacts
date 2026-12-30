@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+import subprocess
+import sys
+
 import numpy as np
+import pytest
 
 from src.tob_baseline import (
     build_tob_baseline_tr2026,
@@ -57,3 +63,33 @@ def test_generated_baseline_manifest_marks_target_not_law(tmp_path) -> None:
     # TR2026 current law carries OBBBA natively; the series is law-based.
     assert manifest["not_law"] is False
     assert manifest["artifact_contract"]["reject_raw_current_law_substitution"] is True
+
+
+def run_builder(output: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    script = Path(__file__).resolve().parents[1] / "scripts" / "build_tob_baseline.py"
+    return subprocess.run(
+        [sys.executable, str(script), "--output", str(output), *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "method", [HI_METHOD_MATCH_OASDI_PCT_CHANGE, HI_METHOD_CURRENT_LAW]
+)
+def test_cli_rejects_legacy_hi_method(tmp_path: Path, method: str) -> None:
+    output = tmp_path / "baseline.csv"
+    result = run_builder(output, "--hi-method", method)
+    assert result.returncode == 2, result.stdout
+    assert "--hi-method" in result.stderr
+    assert not output.exists()
+    assert not output.with_suffix(".manifest.json").exists()
+
+
+def test_cli_default_matches_committed_baseline_hash(tmp_path: Path) -> None:
+    output = tmp_path / "baseline.csv"
+    result = run_builder(output)
+    assert result.returncode == 0, result.stderr
+    expected = validate_tob_baseline_manifest()["baseline_sha256"]
+    assert hashlib.sha256(output.read_bytes()).hexdigest() == expected
+    assert validate_tob_baseline_manifest(output)["baseline_sha256"] == expected
