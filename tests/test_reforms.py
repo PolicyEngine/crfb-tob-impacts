@@ -267,3 +267,25 @@ def test_tax_panel_2005_matches_worksheet():
         )
         expected = worksheet(ss, other, threshold)
         assert abs(actual - expected) < 1, (ss, other, joint, actual, expected)
+
+
+def test_option6_phase_in_boundaries():
+    from src.reforms import get_option6_behavioral_dict, get_option6_dict
+
+    for params in (get_option6_dict(), get_option6_behavioral_dict()):
+        # The annual contribution shares are rounded to four decimal places
+        # independently, so 2032 is not seven times the rounded 2026 share.
+        shares = params["gov.contrib.crfb.tax_employer_payroll_tax.percentage"]
+        assert shares["2026"] == 0.1307
+        assert shares["2032"] == 0.9150
+        assert shares["2033-01-01.2100-12-31"] == 1.0
+
+        additional = "gov.irs.social_security.taxability.rate.additional"
+        bracket = params[f"{additional}.bracket"]
+        for year in range(2029, 2036):
+            assert bracket[str(year)] == 0.50
+        assert bracket["2036"] == 0.45
+        for name in ("benefit_cap", "bracket", "excess"):
+            rates = params[f"{additional}.{name}"]
+            assert rates["2044"] == 0.05
+            assert rates["2045-01-01.2100-12-31"] == 0

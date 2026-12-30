@@ -133,3 +133,32 @@ def test_split_revenue_impacts_handles_non_positive_baseline_total():
     assert revenue_impact == 100.0
     assert oasdi_impact == 0.0
     assert hi_impact == 0.0
+
+
+def test_dashboard_allocation_cases():
+    row = {
+        "revenue_impact": -10,
+        "baseline_tob_oasdi": 60,
+        "baseline_tob_medicare_hi": 40,
+        "tob_oasdi_impact": 4,
+        "tob_medicare_hi_impact": 3,
+        "oasdi_net_impact": 7,
+        "hi_net_impact": -1,
+    }
+    for name, expected in {
+        "option1": (-10, -6, -4),
+        "option5": (6, 7, -1),
+        "option6": (6, 7, -1),
+        "option7": (-10, 4, 3),
+        "option12": (6, 7, -1),
+        "option13": (-10, 4, 3),
+        "option14": (-10, 4, 3),
+        "balanced_fix": (-10, 4, 3),
+        "reverse_roth": (-10, -13, 3),
+    }.items():
+        assert split_revenue_impacts(dict(row, reform_name=name)) == expected, name
+
+    reverse = dict(row, reform_name="reverse_roth")
+    assert split_revenue_impacts(reverse, "currentLaw") == (-10, -13, 3)
+    negative = dict(row, reform_name="option1", baseline_tob_oasdi=-41)
+    assert split_revenue_impacts(negative) == (-10, 0, 0)

@@ -24,6 +24,7 @@ def load_allocation_rules() -> dict[str, set[str]]:
         "baselineShareOptions": {"option3", "option4", "option11"},
         "netImpactOptions": {"option5", "option6"},
         "directBranchingOptions": {"option12"},
+        "generalFundToOasdiOptions": {"reverse_roth"},
     }
 
 
@@ -63,6 +64,10 @@ def split_revenue_impacts(
         return oasdi_impact + hi_impact, oasdi_impact, hi_impact
 
     revenue_impact = float(row["revenue_impact"])
-    oasdi_impact = float(row["tob_oasdi_impact"])
     hi_impact = float(row["tob_medicare_hi_impact"])
+    if reform_name in rules["generalFundToOasdiOptions"]:
+        # Reverse Roth assigns the payroll deduction cost to OASDI.
+        return revenue_impact, revenue_impact - hi_impact, hi_impact
+
+    oasdi_impact = float(row["tob_oasdi_impact"])
     return revenue_impact, oasdi_impact, hi_impact

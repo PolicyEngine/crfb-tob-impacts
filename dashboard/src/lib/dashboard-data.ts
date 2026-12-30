@@ -103,13 +103,15 @@ export const BALANCED_FIX_ELIGIBLE_OPTIONS = [...balancedFixEligibleOptions];
 let projectionCache: Promise<Map<number, EconomicProjection>> | null = null;
 const csvCache = new Map<string, Promise<string>>();
 
-function asNumber(value: unknown): number {
+const decimal = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+
+export function asNumber(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim().length > 0) {
-    const parsed = Number.parseFloat(value);
-    return Number.isFinite(parsed) ? parsed : 0;
+  if (typeof value === "string" && decimal.test(value.trim())) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
   }
-  return 0;
+  throw new Error("Invalid required numeric value: " + JSON.stringify(value));
 }
 
 async function fetchCsv(path: string): Promise<string> {
@@ -337,7 +339,7 @@ function splitRevenueImpacts(
 
 export async function loadDashboardData(
   scoringType: ScoringType,
-  allocationMode: AllocationMode,
+  allocationMode: AllocationMode = "baselineShares",
   baselineScenario: BaselineScenario = "currentLaw",
 ): Promise<Record<string, YearlyImpact[]>> {
   const projections = await loadEconomicProjections();
