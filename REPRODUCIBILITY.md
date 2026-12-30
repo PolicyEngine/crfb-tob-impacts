@@ -24,14 +24,42 @@ For a run to count as reproducible in this repo, we want all of the following:
 - the exact git SHAs of this repo, `policyengine-us`, and `policyengine-us-data`
 - patch artifacts for any dirty sibling repo overrides that affected the run
 
-Use:
+### Current development environment
+
+From the current checkout, use the lock's SHA-256-pinned
+[US 1.729.0 archive](https://github.com/PolicyEngine/policyengine-us/archive/180410fe35209fb8201378c1b32dadd38051c342.tar.gz).
+This is the same source as CI, with PolicyEngine 4.17.5 and Core 3.27.1.
 
 ```bash
-cd /Users/maxghenis/PolicyEngine/crfb-tob-impacts
-uv sync --frozen --extra dev
+uv sync --frozen --python 3.13 --extra dev
+.venv/bin/python tests/test_locked_install.py
 ```
 
-before local reruns so the Python environment matches the checked-in lockfile.
+The smoke check verifies the installed versions and archive URL and runs
+fresh resolution and a frozen sync in dry-run mode. It needs network access.
+
+### Certified anchor environment
+
+Keep this environment separate. Start from the current checkout with
+PolicyEngine.py already checked out at `2750c83c` under
+`~/PolicyEngine/_worktrees/policyengine-py-crfb-longrun-full`. The historical
+lock installs that sibling as editable 4.5.1. Its US 1.700.2 registry entry
+is unlisted, so install its dependencies from the lock and only US from
+the commit that changed the package version from 1.700.1 to 1.700.2.
+
+```bash
+smoke="$PWD/tests/test_locked_install.py"
+git worktree add --detach ~/PolicyEngine/crfb-cert 3de8abb681f438b23f6912179a34339a084ee88d
+cd ~/PolicyEngine/crfb-cert
+uv sync --frozen --python 3.13 --no-install-package policyengine-us
+uv pip install --no-deps "policyengine-us @ https://github.com/PolicyEngine/policyengine-us/archive/b587503d0505e8974a3b61f8052b0847ba5a3415.tar.gz"
+.venv/bin/python "$smoke" certified
+```
+
+Use the worktree's Python directly after installation. Repeat the archive
+install after any sync that removes US. Keep Core 3.26.1 and apply the
+[separate #521 patch](docs/current/lsr-substitution-fix-provenance.md)
+for behavioral reproduction.
 
 ## What mattered historically
 

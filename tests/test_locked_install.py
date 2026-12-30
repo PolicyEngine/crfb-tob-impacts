@@ -39,5 +39,40 @@ def check_current():
     check_model("1.729.0", "3.27.1", CURRENT)
 
 
+CERTIFIED = (
+    "https://github.com/PolicyEngine/policyengine-us/archive/"
+    "b587503d0505e8974a3b61f8052b0847ba5a3415.tar.gz"
+)
+
+
+def test_documented_installations():
+    for path in ("REPRODUCIBILITY.md", "docs/current/budget-window-infill.md"):
+        instructions = (ROOT / path).read_text()
+        assert f"policyengine-us @ {CERTIFIED}" in instructions
+        assert "--no-install-package policyengine-us" in instructions
+        assert "3.26.1" in instructions
+        assert CURRENT in instructions
+
+
+def check_certified():
+    check_model("1.700.2", "3.26.1", CERTIFIED)
+    assert metadata.version("policyengine") == "4.5.1"
+    direct = metadata.distribution("policyengine").read_text("direct_url.json")
+    assert direct
+    source = json.loads(direct)
+    sibling = Path("../_worktrees/policyengine-py-crfb-longrun-full").resolve()
+    assert source["url"] == sibling.as_uri()
+    assert source["dir_info"]["editable"] is True
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=sibling, text=True
+    )
+    assert revision.startswith("2750c83c")
+
+
 if __name__ == "__main__":
-    check_current()
+    if sys.argv[1:] == ["certified"]:
+        check_certified()
+    elif not sys.argv[1:]:
+        check_current()
+    else:
+        raise SystemExit("usage: test_locked_install.py [certified]")

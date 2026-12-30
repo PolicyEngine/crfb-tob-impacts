@@ -51,12 +51,26 @@ correction on the existing panel, not a rebuild.
 
 ## Reproduction recipe
 
+For current development only, run `uv sync --frozen --python 3.13 --extra dev`
+and `.venv/bin/python tests/test_locked_install.py` in the current checkout.
+Its lock uses the [US 1.729.0 source archive](https://github.com/PolicyEngine/policyengine-us/archive/180410fe35209fb8201378c1b32dadd38051c342.tar.gz)
+with PolicyEngine 4.17.5 and Core 3.27.1.
+
+For infill, start in that checkout with the editable sibling at `2750c83c`
+as listed above. Keep certified Core 3.26.1. The
+[Core #521 backport](lsr-substitution-fix-provenance.md) is a separate
+step for behavioral runs. Use the certified Python directly after setup
+to avoid resyncing the unlisted US package from the historical lock.
+
 ```bash
 # 1. Worktree at the certified commit. Place it UNDER ~/PolicyEngine so the
 #    editable ../_worktrees/policyengine-py-... path resolves.
-git worktree add ~/PolicyEngine/crfb-cert 3de8abb6
+smoke="$PWD/tests/test_locked_install.py"
+git worktree add --detach ~/PolicyEngine/crfb-cert 3de8abb681f438b23f6912179a34339a084ee88d
 cd ~/PolicyEngine/crfb-cert
-uv sync --frozen                         # -> pe-us 1.700.2, policyengine.py 4.5.1
+uv sync --frozen --python 3.13 --no-install-package policyengine-us
+uv pip install --no-deps "policyengine-us @ https://github.com/PolicyEngine/policyengine-us/archive/b587503d0505e8974a3b61f8052b0847ba5a3415.tar.gz"
+.venv/bin/python "$smoke" certified
 
 # 2. Build the 4 infill baselines + a 2030 smoke control, on the 9f1260b base.
 #    (Run one process per year in parallel; the build is local, not Modal.)
