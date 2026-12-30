@@ -245,8 +245,13 @@ def _metadata_optional_bool(value) -> bool | None:
 def _dataset_policyengine_us_contract(
     projected_datasets_path: Path,
 ) -> dict[str, object]:
-    h5_files = sorted(projected_datasets_path.glob("*.h5"))
-    metadata_paths = sorted(projected_datasets_path.glob("*.h5.metadata.json"))
+    if projected_datasets_path.is_file():
+        h5_files = [projected_datasets_path]
+        sidecar = _metadata_path_for_dataset(projected_datasets_path)
+        metadata_paths = [sidecar] if sidecar.exists() else []
+    else:
+        h5_files = sorted(projected_datasets_path.glob("*.h5"))
+        metadata_paths = sorted(projected_datasets_path.glob("*.h5.metadata.json"))
     metadata_names = {path.name for path in metadata_paths}
     h5_names = {path.name for path in h5_files}
     versions: set[str] = set()
@@ -327,6 +332,66 @@ def _dataset_policyengine_us_contract(
         "package_file_sha256_by_file": package_file_sha256_by_file,
         "package_tree_sha256s": package_tree_sha256s,
         "package_tree_sha256_by_file": package_tree_sha256_by_file,
+    }
+
+
+SCORING_DOCS = REPO_ROOT / "docs" / "current"
+CORE_PATCH = SCORING_DOCS / "patches/policyengine-core-3.26.1-delete-arrays.patch"
+
+
+def _published_baseline_hash(dataset: Path) -> str:
+    year = int(dataset.stem)
+    metadata = load_dataset_metadata(dataset, allow_unvalidated=False)
+    if metadata.get("year") != year:
+        raise ValueError(f"Wrong baseline metadata year for {dataset}")
+    record = json.loads((SCORING_DOCS / "run-provenance.json").read_text())
+    digest = _sha256_file(dataset)
+    if not any(
+        row["year"] == year and row["h5_sha256"] == digest
+        for row in record["baselines"]
+    ):
+        raise ValueError(f"Unrecognized published baseline SHA256 for {dataset}")
+    return digest
+
+
+def validate_scoring_runtime(dataset: Path, *, behavioral: bool) -> dict:
+    requirements = (SCORING_DOCS / "scoring-requirements.txt").read_text()
+    pins = dict(line.split("==") for line in requirements.splitlines())
+    versions = {}
+    for name in ("policyengine-us", "policyengine-core", "policyengine"):
+        installed = package_metadata.version(name)
+        if installed != pins[name]:
+            raise ValueError(f"{name} runtime={installed}, expected={pins[name]}")
+        versions[name] = installed
+
+    contract = validate_policyengine_us_runtime_contract(
+        INSTALLED_POLICYENGINE_US_SENTINEL,
+        dataset,
+        expected_version=pins["policyengine-us"],
+        require_git_sha=True,
+    )
+    if contract.get("runtime_version") != versions["policyengine-us"]:
+        raise ValueError(
+            "Published scoring requires a verified policyengine-us runtime"
+        )
+
+    patch_hash = None
+    if behavioral:
+        from inspect import getsource
+        from policyengine_core.simulations.simulation import Simulation
+
+        backport = "\n".join(
+            line[1:]
+            for line in CORE_PATCH.read_text().splitlines()
+            if line.startswith("+") and not line.startswith("+++")
+        )
+        if not backport or backport not in getsource(Simulation.delete_arrays):
+            raise ValueError("Behavioral scoring requires the Core #521 backport")
+        patch_hash = _sha256_file(CORE_PATCH)
+    return {
+        "packages": versions,
+        "baseline_h5_sha256": contract["published_h5_sha256"],
+        "behavioral_patch_sha256": patch_hash,
     }
 
 
@@ -444,7 +509,17 @@ def validate_policyengine_us_runtime_contract(
             "Projected datasets were built with multiple policyengine-us versions: "
             + ", ".join(sorted(dataset_versions))
         )
-    if require_git_sha and missing_git_shas and not package_hash_contract_available:
+    # Historical sidecars can carry just a version. For a selected published
+    # file verify the exact H5 bytes instead of requiring an absent build SHA.
+    published_hash = None
+    if projected_datasets_path.is_file():
+        published_hash = _published_baseline_hash(projected_datasets_path)
+    if (
+        require_git_sha
+        and missing_git_shas
+        and not package_hash_contract_available
+        and not published_hash
+    ):
         raise ValueError(
             "Projected datasets are missing verifiable policyengine-us git SHAs: "
             + ", ".join(missing_git_shas[:10])
@@ -481,7 +556,12 @@ def validate_policyengine_us_runtime_contract(
             "CRFB_REQUIRED_POLICYENGINE_US_VERSION or provide H5 metadata with "
             "policyengine_us.version."
         )
-    if require_git_sha and not expected_git_sha and not package_hash_contract_available:
+    if (
+        require_git_sha
+        and not expected_git_sha
+        and not package_hash_contract_available
+        and not published_hash
+    ):
         raise ValueError(
             "policyengine-us runtime contract requires an explicit git SHA. Set "
             "CRFB_REQUIRED_POLICYENGINE_US_GIT_SHA or rebuild H5 metadata with "
@@ -631,8 +711,11 @@ def validate_policyengine_us_runtime_contract(
         "dataset_package_tree_sha256s": sorted(dataset_package_tree_sha256s),
         "dataset_missing_package_file_sha256_files": list(missing_package_file_sha256s),
         "dataset_missing_package_tree_sha256_files": list(missing_package_tree_sha256s),
+        "published_h5_sha256": published_hash,
         "runtime_contract_verification": (
-            "package_tree_sha256"
+            "published_h5_sha256"
+            if published_hash
+            else "package_tree_sha256"
             if package_tree_hash_contract_available
             else "package_file_sha256"
             if legacy_package_file_hash_contract_available

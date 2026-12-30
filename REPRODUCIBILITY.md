@@ -11,6 +11,45 @@ machine-readable reproducibility bundle via `scripts/write_repro_bundle.py`
 launches, and freezes it into self-contained archives with
 `scripts/freeze_repro_bundle.py`.
 
+## Recomputing missing published baselines
+
+The development lock uses a newer model. Reading existing baseline rows does
+not require the historical environment. For `--compute-missing-baselines`,
+use the separate [scoring pins](docs/current/scoring-requirements.txt) and
+the editable policyengine.py 4.5.1 checkout at `2750c83c` identified in the
+[infill record](docs/current/budget-window-infill.md). The stock 4.5.1
+wheel's bundled manifest targets US 1.691.10. Its US extra would install
+the wrong version. The US wheel below comes from the lock at
+`3de8abb681f438b23f6912179a34339a084ee88d`.
+
+From the repository root with the historical checkout available locally:
+
+```bash
+uv venv --python 3.13 "$HOME/crfb-scoring"
+source "$HOME/crfb-scoring/bin/activate"
+uv pip install -r docs/current/scoring-requirements.txt \
+  -e ../_worktrees/policyengine-py-crfb-longrun-full \
+  'https://files.pythonhosted.org/packages/f9/b8/87ca409631fc478fdac4cc219ef4e45ea3416106c6d2ef96c2c115bbc33f/policyengine_us-1.700.2-py3-none-any.whl#sha256=a6e32e0048dee22a1558a136d2a24df812140695205194a4256c787a5d6140bd'
+```
+
+For behavioral rows, apply the [Core #521 backport](docs/current/lsr-substitution-fix-provenance.md)
+after installation and after any reinstall of Core:
+
+```bash
+patch "$VIRTUAL_ENV/lib/python3.13/site-packages/policyengine_core/simulations/simulation.py" \
+  < docs/current/patches/policyengine-core-3.26.1-delete-arrays.patch
+```
+
+Run the aggregator as `python -m scripts.aggregate_reform_full_h5_results`.
+Use the projected H5s from the `populace-us-2024-9f1260b-20260611` snapshot
+with their year and US-version sidecars. The exact year/hash pairs in
+[run provenance](docs/current/run-provenance.json) identify the scoring
+inputs, including both published 2035 baselines. No live data package
+substitution is needed. The summary's `recomputed_baselines` records model
+versions, baseline SHA256 and the verified patch SHA256 per computed year.
+A null patch hash means no behavioral check was required. An empty mapping
+means the aggregator computed no baselines.
+
 ## Current reproducibility standard
 
 For a run to count as reproducible in this repo, we want all of the following:

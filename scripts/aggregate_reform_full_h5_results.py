@@ -11,6 +11,7 @@ from typing import Any
 import microdf as mdf
 import pandas as pd
 
+from src.runtime_config import validate_scoring_runtime
 from src.year_runner import (
     BaselineResult,
     MODAL_EMPLOYER_NET_REFORMS,
@@ -184,6 +185,8 @@ def _load_or_compute_baseline(
     baselines: dict[int, BaselineResult],
     baseline_dir: Path,
     compute_missing_baselines: bool,
+    behavioral: bool = False,
+    scoring_runtimes: dict[int, dict] | None = None,
 ) -> BaselineResult | None:
     if year in baselines:
         return baselines[year]
@@ -192,12 +195,15 @@ def _load_or_compute_baseline(
     dataset_path = baseline_dir / f"{year}.h5"
     if not dataset_path.exists():
         return None
+    runtime = validate_scoring_runtime(dataset_path, behavioral=behavioral)
     baseline = load_baseline(
         year=year,
         dataset_name=dataset_path,
         progress_label=f"baseline-{year}",
     )
     baselines[year] = baseline
+    if scoring_runtimes is not None:
+        scoring_runtimes[year] = runtime
     return baseline
 
 
@@ -223,7 +229,12 @@ def aggregate_live_full_h5_results(
 
     client = _r2_client_from_env()
     baselines = _baseline_from_existing_results(existing_results_path)
-    initial_baseline_years = set(baselines)
+    scoring_runtimes = {}
+    behavioral_years = {
+        int(row.year)
+        for row in completed.itertuples()
+        if getattr(row, "scoring_type", "static") == "behavioral"
+    }
     rows: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
 
@@ -235,6 +246,8 @@ def aggregate_live_full_h5_results(
             baselines=baselines,
             baseline_dir=baseline_dir,
             compute_missing_baselines=compute_missing_baselines,
+            behavioral=year in behavioral_years,
+            scoring_runtimes=scoring_runtimes,
         )
         if baseline is None:
             skipped.append(
@@ -289,6 +302,7 @@ def aggregate_live_full_h5_results(
         "live_status_path": _display_path(live_status_path),
         "completed_h5_cells_seen": int(len(completed)),
         "aggregated_rows": int(len(frame)),
+        "recomputed_baselines": scoring_runtimes,
         "skipped_rows": skipped,
         "output_path": _display_path(output_path),
         "manual_weight_aggregation_used": False,
