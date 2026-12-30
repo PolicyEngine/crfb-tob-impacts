@@ -627,6 +627,24 @@ def test_labor_supply_methods_match_the_scored_reforms_and_anchors(
     for reform, rows in exact.groupby("reform_name"):
         assert set(rows["year"]) == {2026, 2100} | extra.get(reform, set()), reform
 
+    for path in (
+        DASHBOARD_METHODOLOGY[0],
+        REPO_ROOT / "README.md",
+        REPO_ROOT / "docs/current/methodology.md",
+    ):
+        text = flat(path.read_text()).lower()
+        assert "same projected datasets" in text, path
+        assert "thirteen of the fifteen" in text and "sensitivity" in text, path
+        assert "2026 and 2100" in text, path
+        assert "2062 for the roth swap and the phased roth swap" in text, path
+        assert "2033 for the short phase-in roth" in text, path
+        assert "changes sign" in text and "values directly" in text, path
+        assert "endpoint-only" not in text, path
+
+    dashboard = flat(DASHBOARD_METHODOLOGY[0].read_text())
+    assert "benefit-tax thresholds stay fixed in nominal dollars" in dashboard
+    assert "wage indexing in 2035" in dashboard
+
 
 def test_validation_and_design_claims_hold(static: pd.DataFrame) -> None:
     repeal = static[static["reform_name"] == "option1"]

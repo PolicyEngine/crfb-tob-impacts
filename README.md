@@ -38,12 +38,16 @@ The active CRFB reform-modeling path is
 cell must persist a full reform-output H5 plus metadata before any aggregate
 table is accepted. These constraints are part of the production contract:
 
-- Static scoring covers the full selected-cells panel: annual 2026-2035, every
-  five years from 2040-2100, and the option12 transition junctures.
-- Behavioral scoring is endpoint-only: compute 2026 and 2100, then publish
-  annual behavioral rows by interpolating each reform's behavioral/static
-  multiplier across display years. Do not fan labor-supply-response scoring out
-  per year.
+- The dashboard shows static scores. Under the Trustees assumption, benefit-tax
+  thresholds stay fixed in nominal dollars. Core income-tax thresholds follow
+  statutory indexing through 2034 and switch to wage indexing in 2035.
+- Supplemental labor-supply estimates use the same projected datasets for
+  thirteen of the fifteen menu reforms and one sensitivity case. Exact years
+  are 2026 and 2100, plus 2062 for the Roth swap and the phased Roth swap
+  and 2033 for the short phase-in Roth. Between simulations, we linearly
+  interpolate each metric's labor-supply/static ratio and apply it to the
+  annual static value. If the static metric changes sign within a segment,
+  we interpolate the labor-supply values directly.
 - OASDI/HI decomposition is an endpoint pass that reuses
   `materialize_tob_revenue_pair`; do not duplicate trust-fund split formulas.
 - Long Modal baseline/scoring cells are nonpreemptible, because preemption lost

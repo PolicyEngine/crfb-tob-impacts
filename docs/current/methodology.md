@@ -8,12 +8,10 @@ The active package contains the standard reforms `option1` through `option12`.
 Legacy non-contract variants are not part of the current dashboard, release, or
 reform-modeling contract.
 
-The package also defines `reverse_roth` as a new proposal scenario: immediately
-tax 100% of Social Security benefits and make employee OASDI payroll taxes
-deductible from income tax. It is runnable as an explicit reform ID, but it is
-not part of the current published `option1` through `option12` result set until
-full reform H5 cells are produced, stored, and aggregated under the production
-contract.
+The published menu includes `reverse_roth`, which immediately taxes 100% of
+Social Security benefits and makes employee OASDI payroll taxes deductible
+from income tax. The short phase-in Roth (`option6`) is a separate sensitivity
+case outside the fifteen menu reforms.
 
 The main delivery window is `2026-2100`.
 
@@ -25,13 +23,13 @@ For the current v2/Microcosm rerun, the release contract is:
   current law
 - baseline run ID: `crfb-longrun-v2pop-tr2026-noclone-9f1260b-20260612`
 - Microcosm base: `populace-us-2024-9f1260b-20260611`
-- exact H5 anchors: `2026`, `2030`, and every fifth year from `2035` through
-  `2100`
-- reforms: `option1` through `option12`, `reverse_roth`, and `tax93`
+- exact static years include 2026, 2028, 2029, 2030 and every fifth year from
+  2035 through 2100, plus 2062 for the two menu Roth swaps and 2032 and 2033
+  for the short phase-in Roth
+- reforms: `option1` through `option12`, `reverse_roth`, `tax93`, `magi100`
+  and `tax_panel_2005`
 - static exact rows: saved full reform H5 artifacts in R2 under
   `v2pop_tr2026_20260611` and `v2pop_tr2026_noclone_20260612`
-- behavioral rows: exact full-H5 endpoints in `2026` and `2100`, with annual
-  non-endpoint rows produced by the documented endpoint-ratio interpolation
 
 The named threshold assumption remains
 `trustees-2025-core-thresholds-v1` because that is the actual PolicyEngine
@@ -54,7 +52,8 @@ Operationally, this means:
   follow current-law C-CPI-U indexing for the first ten projection years, through
   `2034`.
 - Beginning in `2035`, those federal income-tax brackets and thresholds rise
-  with average wages.
+  with average wages. This first year of wage indexing sets
+  `tax_assumption_start_year=2035` in the runner metadata.
 
 The implemented core-threshold bundle covers ordinary income-tax brackets,
 standard deductions, aged/blind standard deduction additions, capital-gains
@@ -83,10 +82,17 @@ patching the old stitched CSVs in place.
 
 ## Static Versus Supplemental Labor-Supply Response
 
-The released static series uses the cleaned Trustees baseline lineage and is
-the primary CRFB dashboard scoring surface. The supplemental labor-supply
-response series shares the same baseline levels before being published
-alongside the static release.
+The dashboard shows static scores only. The results file also reports
+labor-supply responses on the same projected datasets for thirteen of the
+fifteen menu reforms (all except full MAGI inclusion and the 2005 Tax Panel
+deduction) and the sensitivity case. We simulate 2026 and 2100, plus 2062
+for the Roth swap and the phased Roth swap and 2033 for the short phase-in Roth.
+
+Between simulations we linearly interpolate each metric's ratio of labor-supply
+to static estimates and multiply by the annual static value. If the static
+metric changes sign within a segment, we interpolate the labor-supply values
+directly. Interpolated years cannot capture independent annual changes in
+the response.
 
 For the labor-supply response release, the intended differences from plain upstream
 `policyengine-us` main are:
@@ -99,14 +105,9 @@ partial-equilibrium estimate under PolicyEngine's elasticity assumptions, not
 as a separate legacy workflow or as an exact replica of JCT/CBO scorekeeping
 practice.
 
-Operationally:
-
-- the publication-facing dashboard defaults to static scoring and includes
-  supplemental behavioral rows generated from the current full reform-H5
-  endpoint contract
-- any labor-supply response release must start from durable
-  `reform_full_h5/year=YYYY/reform=optionX/scenario.h5` artifacts; aggregate
-  CSVs and non-contract sample panels are not production inputs
+Each labor-supply response release starts from durable
+`reform_full_h5/year=YYYY/reform=optionX/scenario.h5` artifacts.
+Aggregate CSVs and non-contract sample panels are excluded as production inputs.
 
 ## Reproducibility Boundary
 

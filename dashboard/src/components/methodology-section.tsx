@@ -93,9 +93,10 @@ export function MethodologySection() {
               partnership and S-corporation income at Trustees nominal GDP
               growth by scaling those incomes down on every record. We leave
               earnings out of the cap and scale them to SSA taxable payroll in
-              Stage C. We index tax parameters as statute does through 2034, and
-              from 2035 we switch those on the IRS inflation index to
-              PolicyEngine&apos;s wage index.
+              Stage C. Under the Trustees assumption, core income-tax brackets
+              and deductions follow statutory indexing through 2034 and switch
+              to wage indexing in 2035. Social Security benefit-tax thresholds
+              stay fixed in nominal dollars.
             </li>
             <li>
               <strong>B. Demographic reweight.</strong> We shift household weights
@@ -239,11 +240,20 @@ export function MethodologySection() {
             of the results file as an exact anchor or an interpolation.
           </p>
           <p className="mt-4">
-            <strong>Supplemental labor-supply response:</strong> we also run full
-            microsimulations with labor-supply responses for thirteen of the
-            reforms at the 2026 and 2100 endpoints, plus 2062 for the two Roth
-            swaps. The charts show static scores, and we publish the
-            labor-supply rows in the results file.
+            <strong>Supplemental labor-supply response:</strong> we use the
+            same projected datasets as the static scores for thirteen of the
+            fifteen menu reforms and one sensitivity case, the short phase-in
+            Roth. We exclude full MAGI inclusion and the 2005 Tax Panel
+            deduction. We simulate responses in 2026 and 2100, plus 2062 for the
+            Roth swap and the phased Roth swap and 2033 for the short phase-in
+            Roth.
+          </p>
+          <p className="mt-4">
+            Between simulations, we linearly interpolate the ratio of each
+            response estimate to its static estimate and multiply by the
+            annual static value. If the static estimate changes sign, we
+            interpolate the response values directly. The charts show static
+            scores. The results file also includes the labor-supply estimates.
           </p>
         </AccordionItem>
 
