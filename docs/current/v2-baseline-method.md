@@ -108,13 +108,9 @@ that earlier drafts of this work carried.
 - The single-year age *shape* within broad groups is TR2024-vintage;
   group levels are TR2026. SSA has not yet posted the TR2026
   single-year-age population file.
-- The enhanced CPS household-weight level (~170M households after age
-  calibration) exceeds administrative household counts, and modeled
-  aggregate income tax exceeds administrative collections. Both are
-  upstream enhanced-CPS properties; v2 narrows the income-tax gap
-  (roughly $8.9T vs $14.1T modeled for 2026 in v1) but does not close it.
-  Reform impacts are computed as within-model differences, which removes
-  the common level.
+- Reform impacts compare each reform with the baseline built from
+  `populace-us-2024-9f1260b-20260611`. These differences alone cannot
+  establish how closely baseline tax levels match collections.
 - `gamma` is a uniform scale on beneficiary households' other income; it
   matches the TOB level but not necessarily its distribution across the
   income spectrum.

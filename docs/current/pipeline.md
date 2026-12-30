@@ -12,8 +12,10 @@ This page describes how the current outputs are supposed to be built.
    submitted.
 3. Freeze a run-level reproducibility bundle that captures code SHAs, dirty
    overrides, sibling dependency manifests, the full snapshot file inventory,
-   the snapshot calibration manifest, and the underlying enhanced CPS blob
-   hash.
+   and the snapshot calibration manifest. The published `results_contract.json`
+   identifies the base as `populace-us-2024-9f1260b-20260611` and records
+   the baseline manifest hash (`manifest_sha256`) and each year's H5 hash
+   (`year_h5_sha256`) under `lineage.baseline_build`.
 4. Score standard reforms `option1` through `option12` against those saved H5
    datasets.
 5. Build the current-contract standard delivery table.

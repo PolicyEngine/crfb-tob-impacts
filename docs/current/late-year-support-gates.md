@@ -1,9 +1,11 @@
 # Late-Year Support Gates
 
-Late-year datasets are publication-eligible only when the calibration metadata
-passes both aggregate household-support checks and policy-target contributor
-checks. The runtime starts applying these gates in `2075` by default through
-`CRFB_SUPPORT_GATE_START_YEAR`.
+## Runtime validation from 2075 by default
+
+`src/runtime_config.py` checks household and contributor support starting
+in the year set by `CRFB_SUPPORT_GATE_START_YEAR`. The tables below show
+the defaults, including the runtime ESS floor of 50 for each fund's
+taxation-of-benefits contributors.
 
 ## Why This Is Not One ESS Rule
 
@@ -49,11 +51,16 @@ top-100 checks: it catches single-record domination without rejecting exact
 late-year artifacts where a broad contributor pool is stable but the largest
 taxable-benefits contributor is still just over `10%`.
 
-## Published baselines
+## Historical publication
 
 The commits that built the published baselines (`3de8abb6` and `c5e4f1a6`, which
-each manifest's `source_sha` names) applied the limits above, with contributor
-gates from `2075`. `src/projection.py` at head applies contributor gates in every
-year, with a floor of `35` on the two taxation-of-benefits effective sample sizes.
+each manifest's `source_sha` names) used `populace-us-2024-9f1260b-20260611`
+and applied the limits above, with contributor gates from 2075.
 All 21 published anchor years clear the limits above in every year, and
 `tests/test_paper_text.py` checks that against `run-provenance.json`.
+
+## Current projections
+
+`evaluate_publication_gates` in `src/projection.py` applies contributor
+checks with a projection ESS floor of 35 in every year for both OASDI
+and HI taxation of benefits.

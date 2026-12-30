@@ -1272,3 +1272,32 @@ def test_build_stops_on_a_metadata_disagreement() -> None:
 
 def test_committed_run_record_carries_no_local_paths() -> None:
     assert "/Users/" not in provenance.OUTPUT.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "name", ["pipeline", "v2-baseline-method", "late-year-support-gates"]
+)
+def test_current_docs_identify_published_base(name: str) -> None:
+    doc = (REPO_ROOT / "docs/current" / f"{name}.md").read_text()
+    lineage = results_contract()["lineage"]
+    assert lineage["base_dataset"]["name"] in doc
+    assert not re.search(r"enhanced[ -]CPS|\$8\.9T|\$14\.1T", doc, re.I)
+    if name == "pipeline":
+        for key in ("manifest_sha256", "year_h5_sha256"):
+            assert key in lineage["baseline_build"] and key in doc
+
+
+def test_support_gate_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src import projection, runtime_config
+
+    monkeypatch.delenv("CRFB_SUPPORT_GATE_START_YEAR", raising=False)
+    start = runtime_config._support_gate_start_year()
+    gates = flat((REPO_ROOT / "docs/current/late-year-support-gates.md").read_text())
+    assert "Historical publication" in gates and "contributor gates from 2075" in gates
+    for fund in ("hi_tob", "oasdi_tob"):
+        runtime = runtime_config.DEFAULT_TARGET_SUPPORT_GATES[fund.upper()]
+        current = projection.CONTRIBUTOR_GATES[fund]
+        assert f"Runtime validation from {start} by default" in gates
+        assert f"runtime ESS floor of {runtime['min_effective_sample_size']:g}" in gates
+        floor = current["contributor_effective_sample_size"][1]
+        assert f"projection ESS floor of {floor:g} in every year" in gates
