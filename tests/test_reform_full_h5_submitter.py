@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from datetime import datetime
+from types import SimpleNamespace
+import re
+
+import pytest
 
 
 def test_full_h5_modal_submitter_is_guarded_and_not_legacy_aggregate_path():
@@ -130,3 +135,56 @@ def test_refuse_mixed_scoring_prefix_blocks_cross_scoring_overwrites(monkeypatch
     submitter._refuse_mixed_scoring_prefix("p", static_cells)
     monkeypatch.setattr(submitter, "_boto3_client_from_env", lambda: _StubClient(None))
     submitter._refuse_mixed_scoring_prefix("p", behavioral_cells)
+
+
+@pytest.mark.parametrize("kind", ["balanced_fix", "full_h5"])
+def test_frozen_submission_prefix(monkeypatch, kind):
+    from modal_batch import balanced_fix, reform_full_h5
+    from src.reform_full_h5_worker import object_store_keys
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls):
+            return cls(2026, 12, 27, 12)
+
+    if kind == "balanced_fix":
+        module = balanced_fix
+        submit = module.submit_balanced_fix
+        options = {"use_live_static_provenance": False}
+        keys = module._object_store_keys
+    else:
+        module = reform_full_h5
+        submit = module.submit_reform_full_h5
+        options = {"reforms": "option12"}
+        keys = object_store_keys
+        monkeypatch.setattr(
+            module, "compute_reform_full_h5_bundle_sha", lambda **kw: "x"
+        )
+
+    manifests = []
+    monkeypatch.setattr(module, "datetime", Frozen)
+    monkeypatch.setattr(module, "_MODAL_IMPORT_FAILED", False)
+    monkeypatch.setattr(
+        module, "_write_json", lambda path, data: manifests.append((path, data))
+    )
+    for override in ({}, {}, {"run_prefix": "historical"}):
+        submit(years="2035", dry_run=True, **options, **override)
+    assert len({path for path, _ in manifests}) == 3
+    assert manifests[-1][1]["run_prefix"] == "historical"
+    trees = set()
+    for path, data in manifests:
+        prefix = data["run_prefix"]
+        if prefix != "historical":
+            assert re.fullmatch(rf"{kind}_20261227_120000_[0-9a-f]{{32}}", prefix)
+        assert prefix in path.name
+        if kind == "full_h5":
+            assert f"run_prefix={prefix} " in data["canonical_submit_command"]
+        objects = keys(
+            config=SimpleNamespace(prefix="test"),
+            run_prefix=prefix,
+            year=2035,
+            reform_id="option12",
+        )
+        assert all(f"/{prefix}/" in key for key in objects)
+        trees.add(objects[0])
+    assert len(trees) == 3

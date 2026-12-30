@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime
 
 import pandas as pd
@@ -30,7 +31,10 @@ from src.hi_expenditures import get_hi_data
 def test_modal_balanced_fix_defaults_are_endpoint_safe_and_nonpreemptible():
     import modal_batch.balanced_fix as modal_balanced_fix
 
-    assert modal_balanced_fix.DEFAULT_RUN_PREFIX.startswith("balanced_fix_")
+    assert re.fullmatch(
+        r"balanced_fix_\d{8}_\d{6}_[0-9a-f]{32}",
+        modal_balanced_fix._default_run_prefix(),
+    )
     assert "crfb-longrun-v2pop-tr2026-noclone-20260612" in (
         modal_balanced_fix.DEFAULT_DATASET_TEMPLATE
     )

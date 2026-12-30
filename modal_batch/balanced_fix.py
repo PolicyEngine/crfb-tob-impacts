@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import sys
 from typing import Any
+from uuid import uuid4
 
 try:
     import modal
@@ -84,7 +85,6 @@ RUN_PREFIX_BASELINE_MANIFESTS = {
         "docs/current/manifests/baseline-dataset-manifest-v2pop-noclone.json"
     ),
 }
-DEFAULT_RUN_PREFIX = "balanced_fix_v2pop_tr2026_endpoints_first_20260618"
 DEFAULT_R2_MODAL_SECRET_NAME = "crfb-reform-full-h5-r2-axiom"
 RESOLVED_RUNTIME_ENV = {
     "CRFB_POLICYENGINE_VERSION": os.environ.get("CRFB_POLICYENGINE_VERSION", "4.5.1"),
@@ -932,10 +932,14 @@ def check_balanced_fix_current_law(
     print(f"Completed {len(completed)} balanced-fix current-law check(s).")
 
 
+def _default_run_prefix() -> str:
+    return f"balanced_fix_{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex}"
+
+
 @app.local_entrypoint()
 def submit_balanced_fix(
     years: str = "2035",
-    run_prefix: str = DEFAULT_RUN_PREFIX,
+    run_prefix: str = "",
     dataset_template: str = DEFAULT_DATASET_TEMPLATE,
     sentinel_template: str = DEFAULT_SENTINEL_TEMPLATE,
     expected_schema_manifest: str = DEFAULT_EXPECTED_SCHEMA_MANIFEST,
@@ -953,6 +957,7 @@ def submit_balanced_fix(
             "`uv run --with modal modal run modal_batch/balanced_fix.py`."
         )
     parsed_years = _parse_years(years)
+    run_prefix = run_prefix or _default_run_prefix()
     allowed_years = set(BALANCED_FIX_ANCHOR_YEARS)
     if allow_spot_check_years:
         allowed_years.update(BALANCED_FIX_SPOT_CHECK_YEARS)

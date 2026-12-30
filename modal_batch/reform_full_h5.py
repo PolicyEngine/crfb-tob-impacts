@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import sys
 from typing import Any
+from uuid import uuid4
 
 try:
     import modal
@@ -643,7 +644,7 @@ def submit_reform_full_h5(
         ledger.get("approved_baseline_dataset_manifest") or ""
     )
     if not run_prefix:
-        run_prefix = datetime.now().strftime("full_h5_%Y%m%d_%H%M%S")
+        run_prefix = f"full_h5_{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex}"
 
     canonical_command = _canonical_submit_command(
         launch_mode=launch_mode,
