@@ -165,3 +165,76 @@ def test_balanced_fix_publisher_default_prefix_matches_public_metadata():
     # The metadata counter must track the tag the build step actually writes.
     assert metadata["interpolated_rows"] == 244
     assert metadata["exact_rows"] == 20
+
+
+def anchor_files(tmp_path, mutate):
+    from scripts.publish_balanced_fix_results import file_sha256
+    from src.balanced_fix import BALANCED_FIX_PUBLISH_ANCHOR_YEARS
+
+    paths = []
+    for year in BALANCED_FIX_PUBLISH_ANCHOR_YEARS:
+        path = tmp_path / f"{year}.csv"
+        rows = [_anchor(r, year, 100, 60, 40) for r in BALANCED_FIX_REFORMS]
+        metadata = {
+            "schema": "crfb_balanced_fix_year_result/v1",
+            "year": year,
+            "run_prefix": DEFAULT_RUN_PREFIX,
+            "rows_csv": f"/results/{DEFAULT_RUN_PREFIX}/balanced_fix_results/{year}.csv",
+            "balanced_fix_state": {
+                "year": year,
+                "hi_rate_increase": -0.003,
+                "final_rates": {
+                    "ss_employee": 0.06,
+                    "ss_employer": 0.06,
+                    "hi_employee": 0.013,
+                    "hi_employer": 0.013,
+                },
+            },
+        }
+        if year == 2100:
+            mutate(metadata, rows)
+        pd.DataFrame(rows).to_csv(path, index=False)
+        metadata.setdefault("rows_csv_sha256", file_sha256(path))
+        path.with_suffix(".metadata.json").write_text(json.dumps(metadata))
+        paths.append(path)
+    return paths
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("hi_employee", -0.0005),
+        ("hi_employer", None),
+        ("ss_employee", float("nan")),
+        ("ss_employer", float("inf")),
+    ],
+)
+def test_invalid_final_rates(tmp_path, field, value):
+    from scripts.publish_balanced_fix_results import load_anchor_rows
+
+    def corrupt(metadata, rows):
+        rates = metadata["balanced_fix_state"]["final_rates"]
+        if value is None:
+            del rates[field]
+        else:
+            rates[field] = value
+
+    with pytest.raises(ValueError, match=f"2100.*{field}"):
+        load_anchor_rows(anchor_files(tmp_path, corrupt))
+
+
+def test_valid_final_rates_after_reduction(tmp_path):
+    from scripts.publish_balanced_fix_results import load_anchor_rows
+
+    assert len(load_anchor_rows(anchor_files(tmp_path, lambda *_: None))) == 20
+
+
+@pytest.mark.parametrize("field", ["year", "rows_csv_sha256", "run_prefix"])
+def test_anchor_identity(tmp_path, field):
+    from scripts.publish_balanced_fix_results import load_anchor_rows
+
+    def corrupt(metadata, rows):
+        metadata[field] = "wrong"
+
+    with pytest.raises(ValueError, match=f"2100.*{field}"):
+        load_anchor_rows(anchor_files(tmp_path, corrupt))

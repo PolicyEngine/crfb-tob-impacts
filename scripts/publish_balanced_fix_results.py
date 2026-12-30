@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 import glob
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from src.balanced_fix import (
     BALANCED_FIX_PUBLISH_ANCHOR_YEARS,
     BALANCED_FIX_REFORMS,
     BALANCED_FIX_SPOT_CHECK_YEARS,
+    PAYROLL_RATE_PARAMETER_PATHS,
 )
 from src.trust_fund_allocation import split_revenue_impacts
 
@@ -151,17 +153,50 @@ def discover_anchor_paths(
     return sorted(paths)
 
 
-def load_anchor_rows(anchor_paths: list[Path]) -> pd.DataFrame:
+def _anchor_metadata(path: Path, frame: pd.DataFrame, run_prefix: str) -> dict:
+    year = int(path.stem)
+    context = f"ss_solvent {list(BALANCED_FIX_REFORMS)} {year}"
+    sidecar = path.with_suffix(".metadata.json")
+    if not sidecar.is_file():
+        raise ValueError(f"{context} metadata missing: {sidecar}")
+    metadata = json.loads(sidecar.read_text())
+    expected = {
+        "schema": "crfb_balanced_fix_year_result/v1",
+        "year": year,
+        "run_prefix": run_prefix,
+        "rows_csv": f"/results/{run_prefix}/balanced_fix_results/{year}.csv",
+        "rows_csv_sha256": file_sha256(path),
+    }
+    for field, value in expected.items():
+        if metadata.get(field) != value:
+            raise ValueError(f"{context} {field}={metadata.get(field)!r}")
+    if not frame["year"].eq(year).all():
+        raise ValueError(f"{context} CSV year={frame['year'].unique()}")
+    state = metadata.get("balanced_fix_state") or {}
+    if state.get("year") != year:
+        raise ValueError(f"{context} balanced_fix_state.year={state.get('year')}")
+    rates = state.get("final_rates") or {}
+    for field in PAYROLL_RATE_PARAMETER_PATHS:
+        rate = rates.get(field)
+        if type(rate) not in (int, float) or not math.isfinite(rate) or rate < 0:
+            raise ValueError(f"{context} final_rates.{field}={rate!r}")
+    return metadata
+
+
+def load_anchor_rows(
+    anchor_paths: list[Path], run_prefix: str = DEFAULT_RUN_PREFIX
+) -> pd.DataFrame:
     if not anchor_paths:
         raise FileNotFoundError("No balanced-fix anchor CSVs found.")
 
     frames = []
     for path in anchor_paths:
         frame = pd.read_csv(path)
+        metadata = _anchor_metadata(path, frame, run_prefix)
         frame["anchor_source_path"] = str(
             path.relative_to(REPO) if path.is_relative_to(REPO) else path
         )
-        frame["anchor_source_sha256"] = file_sha256(path)
+        frame["anchor_source_sha256"] = metadata["rows_csv_sha256"]
         frames.append(frame)
 
     anchors = pd.concat(frames, ignore_index=True)
@@ -354,7 +389,7 @@ def write_outputs(
 def main() -> int:
     args = parse_args()
     anchor_paths = discover_anchor_paths(args.anchor_csv, args.anchor_glob)
-    anchors = load_anchor_rows(anchor_paths)
+    anchors = load_anchor_rows(anchor_paths, args.run_prefix)
     current_law = current_law_default_rows(pd.read_csv(args.results))
     result = build_balanced_fix_results(anchors, current_law)
     metadata = metadata_for(
