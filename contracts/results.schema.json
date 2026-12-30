@@ -16,6 +16,39 @@
   "generated_at": {
    "type": "string"
   },
+  "ss_solvent": {
+   "type": "array",
+   "minItems": 264,
+   "maxItems": 264,
+   "items": {
+    "type": "object",
+    "required": ["baseline_scenario", "reform_name", "year", "scoring_type", "revenue_impact", "balanced_fix_result_type"],
+    "properties": {
+     "baseline_scenario": {"const": "ss_solvent"},
+     "scoring_type": {"const": "static"},
+     "year": {"type": "integer", "minimum": 2035, "maximum": 2100},
+     "reform_name": {"enum": ["option1", "option2", "option8", "option12"]},
+     "revenue_impact": {"type": "number"},
+     "run_prefix": {"type": "string", "minLength": 1},
+     "baseline_h5_uri": {"type": "string", "pattern": "^r2://.+/scenario\\.h5$"},
+     "scenario_h5_uri": {"type": "string", "pattern": "^r2://.+/scenario\\.h5$"}
+    },
+    "patternProperties": {
+     "_sha256$": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    },
+    "oneOf": [
+     {
+      "properties": {"balanced_fix_result_type": {"const": "exact_solvent_baseline_full_h5"}},
+      "required": ["run_prefix", "dataset_h5_sha256", "baseline_h5_uri", "baseline_h5_sha256", "scenario_h5_uri", "output_h5_sha256", "baseline_ss_benefits", "reform_ss_benefits"]
+     },
+     {
+      "properties": {"balanced_fix_result_type": {"const": "linear_interpolation_between_solvent_baseline_anchors"}},
+      "required": ["interpolation_left_year", "interpolation_right_year", "left_anchor_sha256", "right_anchor_sha256"],
+      "not": {"anyOf": [{"required": ["run_prefix"]}, {"required": ["scenario_h5_uri"]}, {"required": ["output_h5_sha256"]}]}
+     }
+    ]
+   }
+  },
   "lineage": {
    "type": "object",
    "required": [

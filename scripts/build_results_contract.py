@@ -173,11 +173,69 @@ def _supplemental_baseline_manifest_paths(
     return tuple(paths)
 
 
+def _solvent_results(path: Path) -> list[dict]:
+    from scripts.publish_balanced_fix_results import (
+        BALANCED_FIX_PUBLISH_ANCHOR_YEARS,
+        BALANCED_FIX_REFORMS,
+        EXACT_RESULT_TYPE,
+        INTERPOLATED_RESULT_TYPE,
+        SOLVENT_MANIFESTS,
+        surrounding_anchor_years,
+    )
+
+    frame = pd.read_csv(path)
+    if not frame["baseline_scenario"].eq("ss_solvent").all():
+        raise ValueError("Unexpected solvent scenario")
+    rows = frame.set_index(["reform_name", "year"], verify_integrity=True)
+    years = BALANCED_FIX_PUBLISH_ANCHOR_YEARS
+    required = {
+        (r, y) for r in BALANCED_FIX_REFORMS for y in range(min(years), max(years) + 1)
+    }
+    if set(rows.index) != required:
+        raise ValueError("Incomplete solvent panel")
+    manifests = {
+        name: _year_sha_from_manifest(REPO / "docs/current/manifests" / name)
+        for name in SOLVENT_MANIFESTS
+    }
+    for (reform, year), row in rows.iterrows():
+        left, right = surrounding_anchor_years(year)
+        if left == right:
+            expected = manifests.get(row.get("baseline_manifest"), {}).get(year)
+            root = f"/{row.get('run_prefix')}/balanced_fix_full_h5/year={year}/reform="
+            if (
+                not expected
+                or row.get("dataset_h5_sha256") != expected
+                or row["balanced_fix_result_type"] != EXACT_RESULT_TYPE
+                or not str(row.get("scenario_h5_uri")).endswith(
+                    f"{root}{reform}/scenario.h5"
+                )
+                or not str(row.get("baseline_h5_uri")).endswith(
+                    f"{root}solvent_baseline/scenario.h5"
+                )
+            ):
+                raise ValueError(f"Invalid solvent baseline for {reform} {year}")
+        elif (
+            row["balanced_fix_result_type"] != INTERPOLATED_RESULT_TYPE
+            or row["interpolation_left_year"] != left
+            or row["interpolation_right_year"] != right
+            or row["left_anchor_sha256"] != rows.at[(reform, left), "output_h5_sha256"]
+            or row["right_anchor_sha256"]
+            != rows.at[(reform, right), "output_h5_sha256"]
+            or pd.notna(row.get("scenario_h5_uri"))
+            or pd.notna(row.get("output_h5_sha256"))
+            or pd.notna(row.get("run_prefix"))
+        ):
+            raise ValueError(f"Invalid solvent interpolation for {reform} {year}")
+    return [row.dropna().to_dict() for _, row in frame.iterrows()]
+
+
 def build_contract(
     display_path: Path,
     baseline_manifest_path: Path,
     live_status_path: Path,
     supplemental_baseline_manifest_paths: Iterable[Path] | None = None,
+    *,
+    solvent_path: Path | None = None,
 ) -> dict:
     display_path = _resolve_repo_path(display_path)
     baseline_manifest_path = _resolve_repo_path(baseline_manifest_path)
@@ -274,9 +332,7 @@ def build_contract(
             baseline_sha = _baseline_sha_for_exact_row(reform, year, row_run_prefix)
         else:
             nearest_sha_year = (
-                year
-                if year in year_sha
-                else min(year_sha, key=lambda y: abs(y - year))
+                year if year in year_sha else min(year_sha, key=lambda y: abs(y - year))
             )
             baseline_sha = year_sha[nearest_sha_year]
         lineage: dict = {
@@ -336,7 +392,7 @@ def build_contract(
             for y in years
         }
     )
-    return {
+    contract = {
         "schema": "crfb_results_contract/v1",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "lineage": {
@@ -366,6 +422,16 @@ def build_contract(
         },
         "results": results,
     }
+    if solvent_path is None and display_path == DEFAULT_DISPLAY:
+        candidate = DEFAULT_OUTPUT.with_name("balanced_fix_results.csv")
+        # The historical release predates solvent lineage. Never infer its H5s.
+        if candidate.exists() and "left_anchor_sha256" in pd.read_csv(
+            candidate, nrows=0
+        ):
+            solvent_path = candidate
+    if solvent_path is not None:
+        contract["ss_solvent"] = _solvent_results(solvent_path)
+    return contract
 
 
 def _maybe(row: pd.Series, column: str) -> float | None:
@@ -395,6 +461,7 @@ def main() -> int:
         ),
     )
     parser.add_argument("--live-status", type=Path, default=DEFAULT_LIVE_STATUS)
+    parser.add_argument("--solvent", type=Path)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
 
@@ -403,6 +470,7 @@ def main() -> int:
         args.baseline_manifest,
         args.live_status,
         args.supplemental_baseline_manifest,
+        solvent_path=args.solvent,
     )
 
     import jsonschema

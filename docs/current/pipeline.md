@@ -2,6 +2,29 @@
 
 This page describes how the current outputs are supposed to be built.
 
+## Reusing solvent anchors
+
+For a static solvent comparison, reuse a full baseline only with the same
+year, dataset digest from the pinned v2pop or v2pop-noclone manifest, tax
+assumption, benefit cut and rate reform. Match the runtime and schema before
+reuse. Recover both the solvent baseline and reform H5s with their metadata
+and completion records from the same run tree. A scheduled-benefits H5
+cannot stand in for the solvent baseline.
+
+Give `scripts/publish_balanced_fix_results.py` the explicit `--run-prefix`
+and each year CSV alongside its `YYYY.metadata.json`. The sidecar binds the
+CSV digest to the input manifest and both uploaded H5s. The two
+`*_ss_benefits` audit columns are in dollars. Revenue columns remain in
+billions. Interpolations identify each bounding reform H5 by year and SHA-256.
+
+The historical special-case aggregates and original solvent CSV lack this
+evidence. Recover the original verified artifacts or regenerate under the
+launch rules when evidence is missing. Never infer an output digest from
+an aggregate or a scheduled-benefits row. The default results contract keeps
+the historical release unchanged and adds `ss_solvent` when the dashboard
+CSV carries solvent anchor digests. For a staged release, pass
+`--solvent PATH` to `scripts/build_results_contract.py` to require that panel.
+
 ## Production Flow
 
 1. Generate exact yearly H5 datasets in the pinned `policyengine-us-data`

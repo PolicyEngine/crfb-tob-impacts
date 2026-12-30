@@ -14,6 +14,7 @@ import glob
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +51,10 @@ DEFAULT_RUN_PREFIX = "balanced_fix_v2pop_tr2026_endpoints_first_20260619_hi2100f
 # the metadata counted a stale interpolation tag and reported 0 interpolated rows).
 EXACT_RESULT_TYPE = "exact_solvent_baseline_full_h5"
 INTERPOLATED_RESULT_TYPE = "linear_interpolation_between_solvent_baseline_anchors"
+SOLVENT_MANIFESTS = (
+    "baseline-dataset-manifest-v2pop.json",
+    "baseline-dataset-manifest-v2pop-noclone.json",
+)
 
 VALUE_COLUMNS = (
     "baseline_revenue",
@@ -194,6 +199,64 @@ def _validate_stack(frame: pd.DataFrame, meta: dict, run_prefix: str) -> None:
         frame[field] = state[field]
 
 
+def _artifact(meta: dict, reform: str) -> tuple[str, str]:
+    year, prefix = meta["year"], meta["run_prefix"]
+    artifact = (meta.get("h5_artifacts") or {}).get(reform) or {}
+    digest = artifact.get("output_h5_sha256")
+    store = artifact.get("object_store") or {}
+    verified = artifact.get("object_store_post_upload_validation") or {}
+    key = store.get("scenario_key", "")
+    suffix = f"{prefix}/balanced_fix_full_h5/year={year}/reform={reform}/scenario.h5"
+    if (
+        artifact.get("year") != year
+        or artifact.get("reform_id") != reform
+        or artifact.get("run_prefix") != prefix
+        or artifact.get("balanced_fix_state") != meta["balanced_fix_state"]
+        or artifact.get("full_reform_output_h5_saved") is not True
+        or not re.fullmatch("[0-9a-f]{64}", digest or "")
+        or (artifact.get("scenario_h5") or {}).get("sha256") != digest
+        or not store.get("bucket")
+        or not f"/{key}".endswith(f"/{suffix}")
+        or verified.get("validated") is not True
+        or verified.get("scenario_sha256") != digest
+        or verified.get("bucket") != store["bucket"]
+        or verified.get("scenario_key") != key
+        or verified.get("completion_key") != str(Path(key).with_name("complete.json"))
+    ):
+        raise ValueError(f"Invalid solvent H5 evidence for {reform} in {year}")
+    return f"r2://{store['bucket']}/{key}", digest
+
+
+def _attach_lineage(frame: pd.DataFrame, meta: dict) -> None:
+    record = meta.get("baseline_record") or {}
+    name = Path(record.get("baseline_manifest") or "").name
+    manifest = REPO / "docs/current/manifests" / name
+    year = meta["year"]
+    digest = meta.get("dataset_h5_sha256")
+    if (
+        name not in SOLVENT_MANIFESTS
+        or record.get("baseline_manifest_sha256") != file_sha256(manifest)
+        or record.get("year") != year
+        or record.get("expected_h5_sha256") != digest
+        or not any(
+            item["year"] == year and item["h5_sha256"] == digest
+            for item in json.loads(manifest.read_text())["datasets"]
+        )
+    ):
+        raise ValueError(f"Solvent dataset manifest mismatch in {year}")
+    frame["dataset_h5_sha256"] = digest
+    frame["baseline_manifest_sha256"] = record["baseline_manifest_sha256"]
+    frame["baseline_manifest"] = name
+    frame["baseline_h5_uri"], frame["baseline_h5_sha256"] = _artifact(
+        meta, "solvent_baseline"
+    )
+    for reform in frame["reform_name"].unique():
+        uri, sha = _artifact(meta, reform)
+        mask = frame["reform_name"].eq(reform)
+        frame.loc[mask, "scenario_h5_uri"] = uri
+        frame.loc[mask, "output_h5_sha256"] = sha
+
+
 def load_anchor_rows(
     anchor_paths: list[Path], run_prefix: str = DEFAULT_RUN_PREFIX
 ) -> pd.DataFrame:
@@ -207,6 +270,7 @@ def load_anchor_rows(
         if meta.get("rows_csv_sha256") != file_sha256(path):
             raise ValueError(f"Anchor CSV digest mismatch: {path}")
         _validate_stack(frame, meta, run_prefix)
+        _attach_lineage(frame, meta)
         frame["anchor_source_path"] = str(
             path.relative_to(REPO) if path.is_relative_to(REPO) else path
         )
@@ -301,7 +365,13 @@ def build_balanced_fix_results(
             # the anchors directly is artifact-free and internally consistent.
             left_row = anchor_lookup.loc[(reform, left_year)]
             right_row = anchor_lookup.loc[(reform, right_year)]
-            row = dict(current)
+            row = {
+                "year": year,
+                "reform_name": reform,
+                "scoring_type": "static",
+                "left_anchor_sha256": left_row["output_h5_sha256"],
+                "right_anchor_sha256": right_row["output_h5_sha256"],
+            }
             row["solvent_baseline"] = "ss_solvent"
             for column in VALUE_COLUMNS:
                 row[column] = _interpolate(
@@ -318,6 +388,7 @@ def build_balanced_fix_results(
             row["interpolation_right_year"] = right_year
 
         row["baseline_scenario"] = "ss_solvent"
+        row["full_h5_result_type"] = row["balanced_fix_result_type"]
         row["source"] = row["balanced_fix_result_type"]
         rows.append(row)
 

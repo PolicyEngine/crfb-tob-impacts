@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 
 import pandas as pd
@@ -27,6 +28,8 @@ def _current(
     return {
         "reform_name": reform,
         "year": year,
+        "scenario_h5_uri": "r2://scheduled/current-law.h5",
+        "full_h5_result_type": "exact_full_h5",
         "baseline_tax_assumption_name": "trustees",
         "baseline_tax_assumption_active": True,
         "baseline_revenue": 1000.0,
@@ -66,6 +69,8 @@ def _anchor(
             "baseline_ss_benefits": 5000000.0000,
             "reform_ss_benefits": 5000000.0000,
             "run_prefix": DEFAULT_RUN_PREFIX,
+            "scenario_h5_uri": f"r2://test/{year}/{reform}/scenario.h5",
+            "output_h5_sha256": hashlib.sha256(f"{year}/{reform}".encode()).hexdigest(),
             "solvent_oasdi_impact": oasdi,
             "solvent_medicare_hi_impact": hi,
             "solvent_general_fund_impact": revenue_impact - oasdi - hi,
@@ -175,9 +180,15 @@ def test_balanced_fix_publisher_default_prefix_matches_public_metadata():
 
 
 def _raw_anchors(tmp_path, *, changes=None, duplicate=False):
+    from scripts.build_results_contract import DEFAULT_BASELINE_MANIFEST
+
+    datasets = json.loads(DEFAULT_BASELINE_MANIFEST.read_text())["datasets"]
     paths = []
     for year in BALANCED_FIX_PUBLISH_ANCHOR_YEARS:
         rows = [_anchor(r, year, 10, 6, 4) for r in BALANCED_FIX_REFORMS]
+        for row in rows:
+            for key in ("scenario_h5_uri", "full_h5_result_type", "output_h5_sha256"):
+                del row[key]
         if year == 2100:
             rows[-1].update(changes or {})
             if duplicate:
@@ -197,6 +208,41 @@ def _raw_anchors(tmp_path, *, changes=None, duplicate=False):
                 "tax_assumption_end_year": 2100,
             },
         }
+        dataset = next(d for d in datasets if d["year"] == year)
+        metadata["dataset_h5_sha256"] = dataset["h5_sha256"]
+        metadata["baseline_record"] = {
+            "year": year,
+            "baseline_manifest": str(DEFAULT_BASELINE_MANIFEST),
+            "baseline_manifest_sha256": file_sha256(DEFAULT_BASELINE_MANIFEST),
+            "expected_h5_sha256": dataset["h5_sha256"],
+        }
+        artifacts = {}
+        for reform in ("solvent_baseline", *BALANCED_FIX_REFORMS):
+            root = (
+                f"{DEFAULT_RUN_PREFIX}/balanced_fix_full_h5/year={year}/reform={reform}"
+            )
+            digest = hashlib.sha256(root.encode()).hexdigest()
+            artifacts[reform] = {
+                "year": year,
+                "reform_id": reform,
+                "run_prefix": DEFAULT_RUN_PREFIX,
+                "balanced_fix_state": metadata["balanced_fix_state"],
+                "full_reform_output_h5_saved": True,
+                "output_h5_sha256": digest,
+                "scenario_h5": {"sha256": digest},
+                "object_store": {
+                    "bucket": "test",
+                    "scenario_key": f"{root}/scenario.h5",
+                },
+                "object_store_post_upload_validation": {
+                    "validated": True,
+                    "bucket": "test",
+                    "scenario_key": f"{root}/scenario.h5",
+                    "scenario_sha256": digest,
+                    "completion_key": f"{root}/complete.json",
+                },
+            }
+        metadata["h5_artifacts"] = artifacts
         path.with_suffix(".metadata.json").write_text(json.dumps(metadata))
         paths.append(path)
     return paths
@@ -251,3 +297,53 @@ def test_shared_cut(monkeypatch):
         reform_aggregate=totals,
     )
     assert row["baseline_ss_benefits"] == row["reform_ss_benefits"] == 90.0000
+
+
+@pytest.mark.parametrize("fault", ["missing", "dataset", "prefix", "baseline"])
+def test_bad_lineage(tmp_path, fault):
+    paths = _raw_anchors(tmp_path)
+    path = paths[-1].with_suffix(".metadata.json")
+    meta = json.loads(path.read_text())
+    artifact = meta["h5_artifacts"]["option12"]
+    if fault == "missing":
+        del artifact["output_h5_sha256"]
+    elif fault == "dataset":
+        meta["dataset_h5_sha256"] = "a" * 64
+    elif fault == "prefix":
+        artifact["run_prefix"] = "another"
+    else:
+        del meta["h5_artifacts"]["solvent_baseline"]
+    path.write_text(json.dumps(meta))
+    with pytest.raises(ValueError):
+        load_anchor_rows(paths)
+
+
+def test_solvent_lineage(tmp_path):
+    import jsonschema
+    from scripts import build_results_contract as builder
+
+    anchors = load_anchor_rows(_raw_anchors(tmp_path))
+    current = pd.DataFrame(
+        [_current(r, y) for r in BALANCED_FIX_REFORMS for y in range(2035, 2101)]
+    )
+    result = build_balanced_fix_results(anchors, current)
+    rows = result[result.reform_name == "option12"].set_index("year")
+    assert pd.isna(rows.loc[2040, "scenario_h5_uri"])
+    for side, year in (("left", 2035), ("right", 2050)):
+        assert (
+            rows.loc[2040, f"{side}_anchor_sha256"]
+            == rows.loc[year, "output_h5_sha256"]
+        )
+    assert "reform=solvent_baseline" in rows.loc[2100, "baseline_h5_uri"]
+    path = tmp_path / "solvent.csv"
+    result.to_csv(path, index=False)
+    contract = builder.build_contract(
+        builder.DEFAULT_DISPLAY,
+        builder.DEFAULT_BASELINE_MANIFEST,
+        builder.DEFAULT_LIVE_STATUS,
+        solvent_path=path,
+    )
+    jsonschema.validate(
+        contract, json.loads((REPO / "contracts/results.schema.json").read_text())
+    )
+    assert len(contract["ss_solvent"]) == 264
