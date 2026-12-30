@@ -25,7 +25,10 @@ from src.balanced_fix import (
     BALANCED_FIX_REFORMS,
     BALANCED_FIX_SPOT_CHECK_YEARS,
     PAYROLL_RATE_PARAMETER_PATHS,
+    TrustFundGap,
+    validate_gap_closed,
 )
+from src.hi_expenditures import hi_expenditures_for_year
 from src.trust_fund_allocation import split_revenue_impacts
 
 
@@ -183,16 +186,73 @@ def _anchor_metadata(path: Path, frame: pd.DataFrame, run_prefix: str) -> dict:
     return metadata
 
 
+def _verify_state(metadata: dict, expected: dict) -> dict:
+    year = metadata["year"]
+    context = f"ss_solvent {list(BALANCED_FIX_REFORMS)} {year}"
+    record = metadata.get("baseline_record") or {}
+    for field in (
+        "year",
+        "baseline_manifest_sha256",
+        "baseline_run_id",
+        "live_static_run_prefix",
+        "expected_h5_sha256",
+        "dataset_path",
+    ):
+        if record.get(field) != expected[field]:
+            raise ValueError(f"{context} baseline_record.{field}={record.get(field)!r}")
+    state = metadata["balanced_fix_state"]
+    hi = hi_expenditures_for_year(year)["hi_expenditures"]
+    for obj, field, value in (
+        (metadata, "dataset_h5_sha256", expected["expected_h5_sha256"]),
+        (metadata, "dataset_path", expected["dataset_path"]),
+        (state, "dataset_path", expected["dataset_path"]),
+        (state, "hi_expenditures", hi),
+    ):
+        if obj.get(field) != value:
+            raise ValueError(f"{context} {field}={obj.get(field)!r}")
+    raw = state.get("gap_after_final") or {}
+    try:
+        gap = TrustFundGap(**raw)
+        if not all(math.isfinite(v) for v in raw.values()):
+            raise ValueError("nonfinite gap data")
+        if (
+            gap.hi_expenditures != hi
+            or gap.hi_income - hi != gap.hi_gap
+            or gap.ss_income - gap.ss_benefits != gap.ss_gap
+        ):
+            raise ValueError("inconsistent gap data")
+        validate_gap_closed(gap)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{context} gap_after_final={raw}: {error}") from error
+    return {
+        "dataset_h5_sha256": metadata["dataset_h5_sha256"],
+        "baseline_manifest_sha256": record["baseline_manifest_sha256"],
+        "final_rates": state["final_rates"],
+        **gap.to_dict(),
+    }
+
+
 def load_anchor_rows(
     anchor_paths: list[Path], run_prefix: str = DEFAULT_RUN_PREFIX
 ) -> pd.DataFrame:
     if not anchor_paths:
         raise FileNotFoundError("No balanced-fix anchor CSVs found.")
 
+    from modal_batch.balanced_fix import _baseline_records_for_years
+
+    records = _baseline_records_for_years(list(BALANCED_FIX_PUBLISH_ANCHOR_YEARS))
+    verification = {}
     frames = []
     for path in anchor_paths:
         frame = pd.read_csv(path)
         metadata = _anchor_metadata(path, frame, run_prefix)
+        year = metadata["year"]
+        if year not in records or str(year) in verification:
+            raise ValueError(f"ss_solvent duplicate or unexpected anchor year={year}")
+        verification[str(year)] = {
+            **_verify_state(metadata, records[year]),
+            "metadata_sha256": file_sha256(path.with_suffix(".metadata.json")),
+        }
         frame["anchor_source_path"] = str(
             path.relative_to(REPO) if path.is_relative_to(REPO) else path
         )
@@ -214,6 +274,7 @@ def load_anchor_rows(
     missing = sorted(required - present)
     if missing:
         raise RuntimeError(f"Missing balanced-fix anchor rows: {missing}")
+    anchors.attrs["anchor_verification"] = verification
     return anchors
 
 
@@ -315,6 +376,7 @@ def build_balanced_fix_results(
     drift = (split_total - result["revenue_impact"]).abs().max()
     if drift > 1e-8:
         raise AssertionError(f"Balanced-fix split drift exceeds tolerance: {drift}")
+    result.attrs.update(anchors.attrs)
     return result
 
 
@@ -326,6 +388,7 @@ def metadata_for(
 ) -> dict[str, Any]:
     return {
         "schema": "crfb_balanced_fix_public_results/v1",
+        "anchor_verification": result.attrs["anchor_verification"],
         "generated_at": datetime.now(UTC).isoformat(),
         "run_prefix": run_prefix,
         "baseline_scenario": "ss_solvent",

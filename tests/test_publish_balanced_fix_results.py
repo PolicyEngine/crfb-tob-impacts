@@ -168,19 +168,37 @@ def test_balanced_fix_publisher_default_prefix_matches_public_metadata():
 
 
 def anchor_files(tmp_path, mutate):
+    from modal_batch.balanced_fix import _baseline_records_for_years
     from scripts.publish_balanced_fix_results import file_sha256
     from src.balanced_fix import BALANCED_FIX_PUBLISH_ANCHOR_YEARS
+    from src.hi_expenditures import hi_expenditures_for_year
 
     paths = []
+    records = _baseline_records_for_years(list(BALANCED_FIX_PUBLISH_ANCHOR_YEARS))
     for year in BALANCED_FIX_PUBLISH_ANCHOR_YEARS:
+        record = records[year]
+        hi = hi_expenditures_for_year(year)["hi_expenditures"]
         path = tmp_path / f"{year}.csv"
         rows = [_anchor(r, year, 100, 60, 40) for r in BALANCED_FIX_REFORMS]
         metadata = {
             "schema": "crfb_balanced_fix_year_result/v1",
+            "baseline_record": record,
+            "dataset_path": record["dataset_path"],
+            "dataset_h5_sha256": record["expected_h5_sha256"],
             "year": year,
             "run_prefix": DEFAULT_RUN_PREFIX,
             "rows_csv": f"/results/{DEFAULT_RUN_PREFIX}/balanced_fix_results/{year}.csv",
             "balanced_fix_state": {
+                "dataset_path": record["dataset_path"],
+                "hi_expenditures": hi,
+                "gap_after_final": {
+                    "ss_income": 1e12,
+                    "ss_benefits": 1e12,
+                    "ss_gap": 0,
+                    "hi_income": hi,
+                    "hi_expenditures": hi,
+                    "hi_gap": 0,
+                },
                 "year": year,
                 "hi_rate_increase": -0.003,
                 "final_rates": {
@@ -223,6 +241,22 @@ def test_invalid_final_rates(tmp_path, field, value):
         load_anchor_rows(anchor_files(tmp_path, corrupt))
 
 
+@pytest.mark.parametrize("field", ["gap_after_final", "baseline_manifest_sha256"])
+def test_endpoint_evidence(tmp_path, field):
+    from scripts.publish_balanced_fix_results import load_anchor_rows
+
+    def corrupt(metadata, rows):
+        if field == "gap_after_final":
+            gap = metadata["balanced_fix_state"].setdefault(field, {})
+            gap["hi_gap"] = 1e11
+            gap["hi_income"] = gap.get("hi_expenditures", 0) + 1e11
+        else:
+            metadata.setdefault("baseline_record", {})[field] = "0" * 64
+
+    with pytest.raises(ValueError, match=f"2100.*{field}"):
+        load_anchor_rows(anchor_files(tmp_path, corrupt))
+
+
 def test_valid_final_rates_after_reduction(tmp_path):
     from scripts.publish_balanced_fix_results import load_anchor_rows
 
@@ -238,3 +272,40 @@ def test_anchor_identity(tmp_path, field):
 
     with pytest.raises(ValueError, match=f"2100.*{field}"):
         load_anchor_rows(anchor_files(tmp_path, corrupt))
+
+
+def test_verified_endpoint(tmp_path):
+    from scripts.publish_balanced_fix_results import (
+        DEFAULT_RESULTS,
+        EXACT_RESULT_TYPE,
+        load_anchor_rows,
+        metadata_for,
+    )
+    from src.hi_expenditures import hi_expenditures_for_year
+
+    paths = anchor_files(tmp_path, lambda *_: None)
+    anchors = load_anchor_rows(paths)
+    current = current_law_default_rows(pd.read_csv(DEFAULT_RESULTS))
+    result = build_balanced_fix_results(anchors, current)
+    evidence = metadata_for(result, paths, DEFAULT_RUN_PREFIX, DEFAULT_RESULTS)
+    assert evidence["anchor_verification"]["2100"]["hi_gap"] == 0
+    assert len(evidence["anchor_verification"]) == 5
+    published = pd.read_csv(REPO / "dashboard/public/data/balanced_fix_results.csv")
+    roth = published.query("reform_name == 'option12'").set_index("year")
+    payroll = pd.read_csv(REPO / "data/social_security_aux_tr2026.csv").set_index(
+        "year"
+    )
+    for year in range(2098, 2101):
+        hi = hi_expenditures_for_year(year)
+        assert hi["hi_expenditures"] == pytest.approx(
+            hi["hi_taxable_payroll"] * hi["cost_rate"]
+        )
+        tag = EXACT_RESULT_TYPE if year == 2100 else INTERPOLATED_RESULT_TYPE
+        assert roth.loc[year, "balanced_fix_result_type"] == tag
+        left, right = roth.loc[[2075, 2100], "revenue_impact"]
+        expected = left + (right - left) * (year - 2075) / 25
+        base = payroll.loc[year, "taxable_payroll_in_billion_nominal_usd"]
+        assert roth.loc[year, "revenue_impact"] == pytest.approx(expected)
+        assert 100 * expected / base == pytest.approx(
+            [0.5420, 0.5352, 0.5282][year - 2098], abs=0.00005
+        )
