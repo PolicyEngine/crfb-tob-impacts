@@ -5,6 +5,17 @@ passes both aggregate household-support checks and policy-target contributor
 checks. The runtime starts applying these gates in `2075` by default through
 `CRFB_SUPPORT_GATE_START_YEAR`.
 
+## Production scoring and release
+
+Normal dataset resolution rejects aggregate calibration. Analysis can opt in
+to aggregate inputs for diagnostics. That setting does not authorize scoring
+or publication. After verifying the manifest, H5 and metadata hashes, the
+full-H5 worker requires exact calibration, successful validation, passing
+sentinel gates and all four contributor checks below in every scored year.
+The release provenance builder checks the same metadata again and records
+quality and support by baseline H5 and year. Neither aggregate nor approximate
+calibration has a production exception.
+
 ## Why This Is Not One ESS Rule
 
 The previous draft gate used `1,000` as a single minimum effective sample size

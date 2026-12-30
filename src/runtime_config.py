@@ -57,6 +57,41 @@ DEFAULT_TARGET_SUPPORT_GATES = {
 }
 FLOAT_COMPARISON_ABS_TOLERANCE = 1e-9
 FLOAT_COMPARISON_REL_TOLERANCE = 1e-12
+
+
+def validate_production_calibration(
+    metadata: dict, *, require_contributors: bool = True
+) -> None:
+    """Apply the publication gates independently of analysis overrides."""
+    audit = metadata.get("calibration_audit") or {}
+    quality = audit.get("calibration_quality")
+    if quality != "exact":
+        raise ValueError(f"Expected exact calibration, got {quality!r}")
+    if audit.get("validation_passed") is not True:
+        raise ValueError("Calibration validation failed")
+    if (metadata.get("sentinel") or {}).get("gates_passed") is not True:
+        raise ValueError("Baseline sentinel gates failed")
+
+    contributors = audit.get("contributors") or {}
+    if not require_contributors and not contributors:
+        return
+    for target, gates in DEFAULT_TARGET_SUPPORT_GATES.items():
+        values = contributors.get(target.lower()) or {}
+        for gate, limit in gates.items():
+            metric = {
+                "min_effective_sample_size": "contributor_effective_sample_size",
+                "max_contribution_share_pct": "max_contribution_share_pct",
+            }.get(gate, gate[4:])
+            value = values.get(metric)
+            if (
+                type(value) not in (int, float)
+                or not math.isfinite(value)
+                or value < 0
+                or (value < limit if gate.startswith("min_") else value > limit)
+            ):
+                raise ValueError(f"{target.lower()} failed {gate}: {value!r}")
+
+
 INSTALLED_POLICYENGINE_US_SENTINEL = Path("__installed_policyengine_us__")
 DEFAULT_POLICYENGINE_PY_LONG_TERM_DATASET_NAME = "long_term_cps"
 DEFAULT_POLICYENGINE_PY_MANAGED_DATA_CACHE = Path("/tmp/crfb-policyengine-managed-data")

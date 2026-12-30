@@ -1272,3 +1272,13 @@ def test_build_stops_on_a_metadata_disagreement() -> None:
 
 def test_committed_run_record_carries_no_local_paths() -> None:
     assert "/Users/" not in provenance.OUTPUT.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("quality", ["aggregate", "approximate"])
+def test_provenance_rejects_nonexact_quality(quality):
+    results, contract, metadata = complete_fixture()
+    validation = metadata["baseline_dataset_validation"]
+    audit = validation["metadata_validation"]["metadata"]["calibration_audit"]
+    audit["calibration_quality"] = quality
+    with pytest.raises(ValueError, match=quality):
+        provenance.build(results, contract, lambda row: metadata)

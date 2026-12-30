@@ -35,6 +35,7 @@ from .reform_full_h5_output_manifest import (
     TOB_REVENUE_VARIABLES,
     full_h5_output_variable_manifest,
 )
+from .runtime_config import validate_production_calibration
 from .tax_assumption_loader import (
     load_tax_assumption_reform_for_metadata,
     load_tax_assumption_reform_for_dataset,
@@ -681,6 +682,7 @@ def validate_baseline_dataset_against_manifest(
     year: int,
     manifest_path: str | Path,
     approved_manifest_sha256: str | None,
+    require_calibration: bool = False,
 ) -> dict[str, Any]:
     manifest_path = Path(manifest_path)
     manifest_sha = file_sha256(manifest_path)
@@ -726,6 +728,12 @@ def validate_baseline_dataset_against_manifest(
             f"{actual_metadata_sha} != {metadata_sha}"
         )
     metadata_payload = json.loads(candidate.read_text(encoding="utf-8"))
+    # Standalone hash checks can inspect older metadata without an audit.
+    if require_calibration or "calibration_audit" in metadata_payload:
+        try:
+            validate_production_calibration(metadata_payload)
+        except ValueError as exc:
+            raise RuntimeError(f"Baseline {year}: {exc}") from exc
     metadata_validation = {
         "path": str(candidate.resolve()),
         "sha256": actual_metadata_sha,
@@ -889,6 +897,7 @@ def run_reform_full_h5_cell(
             year=year,
             manifest_path=baseline_dataset_manifest_path,
             approved_manifest_sha256=approved_baseline_manifest_sha,
+            require_calibration=True,
         )
     runtime_provenance = runtime_provenance_from_environment(
         dataset_path=dataset_path,

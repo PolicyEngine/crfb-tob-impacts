@@ -361,3 +361,65 @@ def test_full_h5_worker_does_not_import_legacy_aggregate_path():
     ]
     for text in forbidden:
         assert text not in source
+
+
+@pytest.mark.parametrize(
+    "fault", ["aggregate", "approximate", "validation", "gates", "hi_tob", None]
+)
+def test_worker_rejects_unapproved_calibration(tmp_path, fault):
+    import hashlib
+    import json
+
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    dataset = tmp_path / "baseline.h5"
+    dataset.write_bytes(b"synthetic")
+    metadata = tmp_path / "metadata.json"
+    contributors = {
+        target: {
+            "positive_contributor_count": 2000,
+            "contributor_effective_sample_size": 500,
+            "top_10_contribution_share_pct": 10,
+            "top_100_contribution_share_pct": 30,
+            "max_contribution_share_pct": 2,
+        }
+        for target in ("ss_total", "payroll_total", "oasdi_tob", "hi_tob")
+    }
+    if fault == "hi_tob":
+        contributors["hi_tob"]["contributor_effective_sample_size"] = 49
+    audit = {
+        "calibration_quality": fault
+        if fault in ("aggregate", "approximate")
+        else "exact",
+        "validation_passed": fault != "validation",
+        "contributors": contributors,
+    }
+    payload = {
+        "calibration_audit": audit,
+        "sentinel": {"gates_passed": fault != "gates"},
+    }
+    metadata.write_text(json.dumps(payload))
+    record = {
+        "year": 2035,
+        "h5_sha256": digest(dataset),
+        "metadata_path": metadata.name,
+        "metadata_sha256": digest(metadata),
+    }
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"datasets": [record]}))
+
+    def validate():
+        return validate_baseline_dataset_against_manifest(
+            dataset_path=dataset,
+            year=2035,
+            manifest_path=manifest,
+            approved_manifest_sha256=digest(manifest),
+            require_calibration=True,
+        )
+
+    if fault is None:
+        assert validate()["validated"]
+    else:
+        with pytest.raises(RuntimeError, match=fault):
+            validate()

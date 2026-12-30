@@ -22,12 +22,17 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 from typing import Any
 from urllib.parse import urlparse
 
 import pandas as pd
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from src.runtime_config import validate_production_calibration  # noqa: E402
+
 RESULTS_CSV = REPO / "dashboard" / "public" / "data" / "results.csv"
 RESULTS_CONTRACT = REPO / "dashboard" / "public" / "data" / "results_contract.json"
 OUTPUT = REPO / "docs" / "current" / "run-provenance.json"
@@ -223,6 +228,14 @@ def build(
         if disagreements:
             raise ValueError(f"{key}: metadata disagrees on {disagreements}")
         by_run[row.run_prefix].append(metadata)
+        validation = metadata["baseline_dataset_validation"]
+        try:
+            validate_production_calibration(
+                validation["metadata_validation"]["metadata"],
+                require_contributors="lineage" in contract,
+            )
+        except ValueError as exc:
+            raise ValueError(f"{key}: {exc}") from exc
         baseline = baseline_summary(metadata)
         first = baselines.setdefault(baseline["h5_sha256"], baseline)
         if not figures_agree(first, baseline):
@@ -292,9 +305,12 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
 
+    contract = json.loads(RESULTS_CONTRACT.read_text(encoding="utf-8"))
+    if not contract.get("lineage"):
+        raise ValueError("Release contract lacks baseline lineage")
     record = build(
         pd.read_csv(RESULTS_CSV),
-        json.loads(RESULTS_CONTRACT.read_text(encoding="utf-8")),
+        contract,
         metadata_loader(args.metadata_dir),
     )
     args.output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
